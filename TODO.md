@@ -266,6 +266,88 @@ real Tailscale (1.104.5): what was seen there is ticked.
   - [ ] The output's sample rate following the song's, where the device
         allows, in place of resampling.
 
+### Asked for on 2026-10-10
+
+Chosen by the user from a list of suggestions. Each group is one piece
+of work, verified and committed by itself.
+
+Knowing what you play
+
+- [ ] A history of plays kept by Aurelia: the song, when, and how much
+      of it was heard. Small on disk, and never sent anywhere.
+- [ ] Smart playlists: rules (genre, decade, liked, added lately, not
+      played for a time, played often or never, downloaded, lossless)
+      that are worked out from the library on disk, at once, and kept up
+      to date by themselves.
+- [ ] Songs that are really alike, not only of the same genre, with no
+      plugin on the server. In layers, each used where it is there:
+  - [ ] What the library and the history already say: the same artists,
+        genres and years, what is played together, what is skipped.
+  - [ ] What other listeners play together, asked of ListenBrainz and
+        matched to the library (off unless turned on, as it names songs
+        to a service).
+  - [ ] How the songs sound: tempo, loudness, brightness and timbre
+        measured here as songs pass through the cache and the downloads,
+        a few hundred bytes a song. No model to ship, no song fetched
+        only to be measured unless asked.
+  - [ ] The server's own "instant mix", which is better when the server
+        has a plugin for it.
+- [ ] Home: "Rediscover" (liked or once played often, not heard for a
+      long time) and "Added but never played".
+- [ ] A year in review, from the history: it opens at the end of each
+      year, for that year.
+- [ ] Recommendations from ListenBrainz, those the library has.
+
+Commands and control
+
+- [ ] ⌘K (Ctrl+K on Windows and Linux) runs commands as well as
+      searching: sleep in 30 minutes, switch the output, a theme, a page,
+      anything a menu or a shortcut does.
+- [ ] ⌘Z (Ctrl+Z) undoes a change to the queue: replaced, cleared, a
+      song taken out or moved. ⇧⌘Z does it again.
+- [ ] What was played before, in the queue.
+- [ ] A command line (`aurelia play …`, `aurelia next`, `aurelia status`)
+      and `aurelia://` links, so that Raycast, Alfred and scripts can
+      drive the app that runs.
+
+Sound
+
+- [ ] Exclusive, bit-perfect output: the device is taken for Aurelia
+      alone, at the song's own sample rate and depth, with nothing
+      resampled or mixed. With it, the output's sample rate following
+      the song's where the device allows.
+- [ ] Headphone correction from AutoEq: choose your headphones, and
+      their correction is loaded into the equalizer.
+- [ ] A waveform as the seek bar, for songs that are cached or
+      downloaded.
+- [ ] A shuffle that keeps an artist's songs apart and favors what has
+      been played less.
+
+Library and discovery
+
+- [ ] New releases from the artists you have, and what a discography is
+      missing, from MusicBrainz.
+- [ ] Import a playlist from Spotify, Apple Music or an M3U file,
+      matched to the library, with a list of what is missing. Export a
+      playlist as M3U.
+- [ ] Filters on any list: lossless, downloaded, liked.
+- [ ] A quality for downloads, apart from the one for streaming.
+
+Accessibility
+
+- [ ] Find what MyGo gives to screen readers (VoiceOver, Narrator, Orca)
+      and what it does not, and name every control, list and page as far
+      as it allows. Say plainly what cannot be done from here.
+
+Other speakers
+
+- [ ] Cast to Chromecast, UPnP/DLNA and Sonos from "Play on another
+      device".
+- [ ] Home Assistant: its media players as places to play, and Aurelia
+      as something it can see and control.
+- [ ] Bluetooth: what more than choosing it as the output is worth
+      having (its name and battery, moving to it when it connects).
+
 ### Ideas from other players
 
 Taken from Spotify and from other clients of Jellyfin and Navidrome
