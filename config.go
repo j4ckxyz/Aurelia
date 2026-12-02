@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"aurelia/internal/jellyfin"
+	"aurelia/internal/spotify"
 	"aurelia/internal/theme"
 )
 
@@ -23,8 +24,13 @@ const (
 // Settings are what the app keeps between runs, in settings.json of its
 // data directory.
 type Settings struct {
-	Session  *jellyfin.Session `json:"session,omitempty"`
-	DeviceID string            `json:"deviceId"`
+	Session *jellyfin.Session `json:"session,omitempty"`
+	// Spotify is the Spotify account signed in to, in place of a server,
+	// and SpotifyClientID the app of the user's own it was through, kept
+	// for signing in again.
+	Spotify         *spotify.Session `json:"spotify,omitempty"`
+	SpotifyClientID string           `json:"spotifyClientId,omitempty"`
+	DeviceID        string           `json:"deviceId"`
 	// Theme is the ID of a theme, or "auto" for Aurelia's own, light or
 	// dark as the system is.
 	Theme     string  `json:"theme"`
@@ -190,9 +196,9 @@ func (d dirs) audio() string        { return filepath.Join(d.cache, "audio") }
 // may a cache.
 func (d dirs) downloads() string { return filepath.Join(d.data, "downloads") }
 
-// libraryFile is where the library of a user of a server is kept.
-func (d dirs) libraryFile(s *jellyfin.Session) string {
-	return filepath.Join(d.data, "library-"+s.ServerID+"-"+s.UserID+".json.gz")
+// libraryFile is where the library of an account is kept, by its key.
+func (d dirs) libraryFile(account string) string {
+	return filepath.Join(d.data, "library-"+account+".json.gz")
 }
 
 func loadSettings(d dirs) Settings {

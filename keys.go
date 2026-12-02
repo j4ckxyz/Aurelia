@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"aurelia/internal/jellyfin"
+	"aurelia/internal/spotify"
 )
 
 // chord is a key with the modifiers held.
@@ -523,6 +524,18 @@ func (a *App) shortcutsPage(c *ui.Context) {
 // toggleMute mutes what plays, here or on the device that plays, or
 // lets it sound again.
 func (a *App) toggleMute() {
+	if f := a.player.far; f.isSpotify() {
+		// Spotify has no muting: the volume goes to nothing, and back.
+		f.muted = !f.muted
+		v := f.volume
+		if f.muted {
+			v = 0
+		}
+		a.spotifySend("mute", func(ctx context.Context, sc *spotify.Client, dev string) error {
+			return sc.SetVolume(ctx, dev, v)
+		})
+		return
+	}
 	if f := a.player.far; f != nil {
 		f.muted = !f.muted
 		a.send("mute", func(ctx context.Context, c *jellyfin.Client) error {

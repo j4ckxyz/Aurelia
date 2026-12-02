@@ -133,6 +133,10 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 	s.play, s.leave = false, false
 	q := s.query
 	if library.Fold(q) == "" {
+		if a.isSpotify() {
+			a.emptyState(c, "search", "Search your library and Spotify", "Find artists, albums, songs and playlists as you type: yours first, then the rest of Spotify.")
+			return
+		}
 		a.emptyState(c, "search", "Search your library", "Find artists, albums, songs and playlists as you type.")
 		return
 	}
@@ -160,7 +164,11 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 	// While the library's songs are still being read, the server finds
 	// them.
 	songs := res.Songs
-	if len(a.lib.Songs) == 0 && a.syncing {
+	var spot *spotSearch
+	if a.isSpotify() {
+		spot = a.spotifySearch(q)
+	}
+	if len(a.lib.Songs) == 0 && a.syncing && !a.isSpotify() {
 		term := q
 		a.fetch("search:"+term, func(ctx context.Context) ([]*library.Song, error) {
 			items, err := a.clientNow().SearchSongs(ctx, term, 40)
@@ -187,7 +195,7 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 	if play {
 		a.playTop(top)
 	}
-	if res.Empty() && len(songs) == 0 {
+	if res.Empty() && len(songs) == 0 && !a.isSpotify() {
 		a.emptyState(c, "search", "Nothing found for “"+q+"”", "Check the spelling, or try fewer words.")
 		return
 	}
@@ -197,8 +205,11 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 	// Side by side where the page is wide enough; one over the other
 	// where it is not.
 	wide := cols >= 5
-	rows := a.rows(c, "/search", fmt.Sprint(a.settings.OthersPlaylists)+q+string(rune(len(songs))), func(add func(func(c *ui.Context))) {
-		if wide {
+	rows := a.rows(c, "/search", fmt.Sprint(a.settings.OthersPlaylists)+q+string(rune(len(songs)))+spotifyKey(spot), func(add func(func(c *ui.Context))) {
+		switch {
+		case top == (library.Match{}):
+			// Nothing in the library: only what Spotify finds, below.
+		case wide:
 			add(func(c *ui.Context) {
 				ui.Row(c).AlignItems(ui.Stretch).Padding(22, 0, 0, pagePad).Children(func() {
 					ui.Column(c).Grow(2).Basis(0).MinWidth(0).Children(func() {
@@ -219,7 +230,7 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 					})
 				})
 			})
-		} else {
+		default:
 			a.section(add, "Top result", nil)
 			add(func(c *ui.Context) {
 				ui.Row(c).Padding(0, pagePad).Children(func() { a.topCard(c, top) })
@@ -252,6 +263,19 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 		if len(res.Playlists) > 0 {
 			a.section(add, "Playlists", nil)
 			tileRows(add, len(res.Playlists), cols, func(c *ui.Context, i int) { a.playlistTile(c, res.Playlists[i]) })
+		}
+		if a.isSpotify() {
+			shown := map[string]bool{}
+			for _, x := range res.Artists {
+				shown[x.ID] = true
+			}
+			for _, x := range res.Albums {
+				shown[x.ID] = true
+			}
+			for _, x := range songs {
+				shown[x.ID] = true
+			}
+			a.spotifyResults(add, cols, spot, shown)
 		}
 	})
 	a.list(c, rows)
@@ -354,7 +378,7 @@ func (a *App) playTop(m library.Match) {
 	case m.Artist != nil:
 		a.player.play(a.artistSongs(m.Artist.ID), 0)
 	case m.Playlist != nil:
-		a.fetchPlaylist(m.Playlist.ID, func(songs []*library.Song) { a.player.play(songs, 0) })
+		a.playPlaylist(m.Playlist, playNow)
 	}
 }
 

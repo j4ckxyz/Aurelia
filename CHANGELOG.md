@@ -1,6 +1,6 @@
 # Changes
 
-## 0.9.1
+## 0.10.1
 
 - Jams from anywhere, out of the box: a Jam you host is reached through
   Aurelia's public relay, `jam.j4ck.xyz`, as well as on its network, and
@@ -14,7 +14,27 @@
 - The relay (`relay/`) speaks WebSockets, which pass through proxies as
   Cloudflare's, and can be run open to all (`-open`), with limits on
   what one address, or one Jam, may have of it. Relays and Aurelia
-  0.9.0 do not speak with those of 0.9.1: update both.
+  0.10.0 and before do not speak with those of 0.10.1: update both.
+
+## 0.10.0
+
+- Spotify, in beta: Aurelia can be signed in to Spotify in place of a
+  Jellyfin server. Jellyfin stays what Aurelia is made for and
+  recommends. Spotify needs Premium and an app of your own on Spotify's
+  developer site; the sign-in page walks through making one, step by
+  step with pictures, opening the dashboard in your browser and giving
+  the name and redirect address to copy. No client secret is needed.
+- With Spotify: Home, with what you played lately and play most; your
+  saved albums, followed artists, liked songs and playlists; album,
+  artist and playlist pages; search of your library and of Spotify;
+  hearts that save to Spotify; playlists made, renamed, reordered,
+  added to and taken from, with Undo; and the player's buttons, the
+  queue and the choice of device.
+- Spotify plays the music, in its own app or on a speaker, with Aurelia
+  choosing and showing what plays: Spotify gives no other player the
+  sound of its songs. So the equalizer, crossfade, normalizing, spatial
+  audio, vinyl, the output device, downloads, Jams, scrobbling and Start
+  Radio are not there with Spotify.
 
 ## 0.9.0
 

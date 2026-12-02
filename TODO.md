@@ -266,6 +266,173 @@ real Tailscale (1.104.5): what was seen there is ticked.
   - [ ] The output's sample rate following the song's, where the device
         allows, in place of resampling.
 
+### Asked for on 2026-10-10
+
+Chosen by the user from a list of suggestions. Each group is one piece
+of work, verified and committed by itself.
+
+Knowing what you play
+
+- [ ] A history of plays kept by Aurelia: the song, when, and how much
+      of it was heard. Small on disk, and never sent anywhere.
+- [ ] Smart playlists: rules (genre, decade, liked, added lately, not
+      played for a time, played often or never, downloaded, lossless)
+      that are worked out from the library on disk, at once, and kept up
+      to date by themselves.
+- [ ] Songs that are really alike, not only of the same genre, with no
+      plugin on the server. In layers, each used where it is there:
+  - [ ] What the library and the history already say: the same artists,
+        genres and years, what is played together, what is skipped.
+  - [ ] What other listeners play together, asked of ListenBrainz and
+        matched to the library (off unless turned on, as it names songs
+        to a service).
+  - [ ] How the songs sound: tempo, loudness, brightness and timbre
+        measured here as songs pass through the cache and the downloads,
+        a few hundred bytes a song. No model to ship, no song fetched
+        only to be measured unless asked.
+  - [ ] The server's own "instant mix", which is better when the server
+        has a plugin for it.
+- [ ] Home: "Rediscover" (liked or once played often, not heard for a
+      long time) and "Added but never played".
+- [ ] A year in review, from the history: it opens at the end of each
+      year, for that year.
+- [ ] Recommendations from ListenBrainz, those the library has.
+
+Commands and control
+
+- [ ] ⌘K (Ctrl+K on Windows and Linux) runs commands as well as
+      searching: sleep in 30 minutes, switch the output, a theme, a page,
+      anything a menu or a shortcut does.
+- [ ] ⌘Z (Ctrl+Z) undoes a change to the queue: replaced, cleared, a
+      song taken out or moved. ⇧⌘Z does it again.
+- [ ] What was played before, in the queue.
+- [ ] A command line (`aurelia play …`, `aurelia next`, `aurelia status`)
+      and `aurelia://` links, so that Raycast, Alfred and scripts can
+      drive the app that runs.
+
+Sound
+
+- [ ] Exclusive, bit-perfect output: the device is taken for Aurelia
+      alone, at the song's own sample rate and depth, with nothing
+      resampled or mixed. With it, the output's sample rate following
+      the song's where the device allows.
+- [ ] Headphone correction from AutoEq: choose your headphones, and
+      their correction is loaded into the equalizer.
+- [ ] A waveform as the seek bar, for songs that are cached or
+      downloaded.
+- [ ] A shuffle that keeps an artist's songs apart and favors what has
+      been played less.
+
+Library and discovery
+
+- [ ] New releases from the artists you have, and what a discography is
+      missing, from MusicBrainz.
+- [ ] Import a playlist from Spotify, Apple Music or an M3U file,
+      matched to the library, with a list of what is missing. Export a
+      playlist as M3U.
+- [ ] Filters on any list: lossless, downloaded, liked.
+- [ ] A quality for downloads, apart from the one for streaming.
+
+Accessibility
+
+- [ ] Find what MyGo gives to screen readers (VoiceOver, Narrator, Orca)
+      and what it does not, and name every control, list and page as far
+      as it allows. Say plainly what cannot be done from here.
+
+Other speakers
+
+- [ ] Cast to Chromecast, UPnP/DLNA and Sonos from "Play on another
+      device".
+- [ ] Home Assistant: its media players as places to play, and Aurelia
+      as something it can see and control.
+- [ ] Bluetooth: what more than choosing it as the output is worth
+      having (its name and battery, moving to it when it connects).
+
+### Spotify, asked for on 2026-12-02
+
+Spotify with feature parity to Jellyfin, for Premium users who bring a
+key (client ID) of their own, and set up as easily as can be. This comes
+ahead of the order under [Later](#later-one-player-for-everything), as
+it was asked for. Spotify's sound is played by Spotify Connect (its own
+app or a speaker), with Aurelia choosing and showing what plays: playing
+it inside Aurelia would take an unofficial, GPL library against
+Spotify's terms. So the equalizer, crossfade, normalization, the output
+device and downloads do not apply to it, and the app hides them.
+
+Everything below is written and passes tests against a fake Spotify
+(`internal/spotify/spotifytest`), with vet and the race detector clean.
+
+On 2026-12-02 the parts that speak to Spotify were tried against the
+real one, with the user's Premium account and an app of their own, by
+tests run by hand (not committed):
+
+- Signing in through the browser, with the code exchanged for tokens.
+- Reading the whole library as the app does: about 2.7 seconds and 1 MB
+  for a library of a few hundred albums and a couple of thousand songs.
+- Saving and removing a song, an album and an artist, each put back
+  after.
+- A playlist made, added to, reordered, taken from, added to at a
+  place, renamed and deleted, in the right order each time.
+- Playing on a device at volume 0: from a chosen song, pause, resume,
+  seek, next, previous, shuffle, repeat, the queue, and an album from
+  its second song.
+
+That found and fixed two things the fake had right and Spotify did not:
+an artist's albums come at most 10 at a time, and Spotify does list the
+songs of some playlists the user follows. The app itself has not yet
+been run with the real account, so nothing moves to Done until it has.
+
+- [ ] Setting up: Jellyfin or Spotify chosen on the first page; for
+      Spotify, numbered steps: what is needed, then the dashboard opened
+      in the browser, the app's name, description and redirect URI to
+      copy, the client ID pasted back (checked), and signing in through
+      the browser (PKCE: no client secret). *(each step drawn and
+      checked in a test render)*
+  - [x] Screenshots for the steps, from the user, blurred and cropped,
+        in `assets/spotify-setup/step-1..3.jpg`. *(2026-12-02; seen in
+        a test render of the steps)*
+- [ ] The library: saved albums, followed artists, liked songs (their
+      albums known in part), playlists (own and followed), recently
+      played, and top songs and artists for Home and the page of what
+      is played most.
+- [ ] Pages: album, artist, playlist (a followed playlist shows its
+      songs where Spotify lists them, and otherwise plays whole, as
+      Spotify's own), search with Spotify's catalogue under the
+      library's results.
+- [ ] Favorites (hearts save to and remove from Spotify), and playlists
+      made, renamed, deleted, added to (asking first about songs in them
+      already), taken from (with Undo) and reordered (Move Up and Down,
+      and dragging).
+- [ ] What Spotify cannot do is hidden: Jams, spatial audio, vinyl, the
+      equalizer and the rest of Aurelia's own sound, downloads,
+      scrobbling and Start Radio.
+- [ ] Playing: on the device chosen, or Spotify's app opened when there
+      is none; play, pause, seek, next, previous, shuffle, repeat,
+      volume, mute and the queue; what plays elsewhere shown and
+      followed.
+- [ ] Settings: the account, signing out, and the playback card that
+      says why the audio settings do not apply.
+- [ ] Tried with a real Premium account, in the app. *(the API calls
+      underneath were, on 2026-12-02: see above)*
+
+### YouTube Music, looked into on 2026-12-02
+
+Asked: how feasible it would be, through a third-party API such as
+ytmusicapi. Not started; for the user to decide.
+
+- The library, search, playlists and likes could be read and written by
+  porting what ytmusicapi does to Go (it speaks YouTube Music's private
+  web API). It is unofficial and breaks when YouTube changes things.
+- Signing in: YouTube's OAuth for it stopped working in August 2025, so
+  only the browser's cookies, copied in by the user, are left.
+- The sound is not given by that API. It would take yt-dlp (with Deno
+  for YouTube's scripts), installed by the user, as Aurelia cannot ship
+  it; streams are signed and change.
+- It is against YouTube's terms, and accounts used this way risk being
+  closed. That goes against how this list has treated unofficial
+  playback (see Spotify above), so at most it would be an experiment,
+  off unless turned on, with that said plainly.
+
 ### Ideas from other players
 
 Taken from Spotify and from other clients of Jellyfin and Navidrome

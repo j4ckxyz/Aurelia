@@ -110,7 +110,7 @@ func (a *App) artistMenu(m *ui.Menu, ar *library.Artist) {
 		a.toast("Added to the queue")
 	}
 	m.Separator()
-	if m.Item("Start Radio").Chosen() {
+	if !a.isSpotify() && m.Item("Start Radio").Chosen() {
 		a.startRadio("Artists", ar.ID, ar.Name, nil)
 	}
 	a.pinMenu(m, "artist", ar.ID, ar.Name)

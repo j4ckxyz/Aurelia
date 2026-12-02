@@ -15,7 +15,9 @@ third to a half of that is the window's own frames on the GPU, which grow
 with the window.
 
 It plays the music side of Jellyfin only: albums, artists, songs and
-playlists. It does not show movies or shows.
+playlists. It does not show movies or shows. It can also be signed in to
+Spotify instead, [in beta](#spotify-beta); Jellyfin is what it is made
+for, and what it recommends.
 
 | | |
 |---|---|
@@ -337,6 +339,37 @@ tagged device's tags).
   app, only an administrator's account may read what Aurelia needs to ask
   it. Without Tailscale, nothing of it shows.
 
+## Spotify (beta)
+
+Aurelia can be signed in to Spotify in place of a Jellyfin server: choose
+Spotify on the sign-in page. It is a beta. Jellyfin is what Aurelia is
+made for and recommends, and Spotify does not let it do everything:
+
+- **Spotify Premium, and an app of your own.** Spotify lets other
+  players in only through an app the user makes on its developer site,
+  free, in about two minutes. Aurelia's sign-in page walks through it
+  step by step, with pictures: it opens the dashboard in your browser,
+  gives the name and the redirect address to copy, and takes the Client
+  ID pasted back. No client secret is needed. An app of Spotify's
+  Development Mode serves up to five people, added under User
+  Management on its page.
+- **Spotify plays the music.** Spotify gives no other player the sound
+  of its songs, so Aurelia chooses and shows what plays while Spotify's
+  own app, on the computer or a phone, or a speaker, plays it, as
+  through Spotify Connect. Playing it inside Aurelia would take an
+  unofficial library, against Spotify's terms. So the equalizer,
+  crossfade, normalizing, spatial audio, the output device, downloads,
+  Jams, scrobbling and Start Radio are not there with Spotify.
+- **What there is.** Home, with what you played lately and play most;
+  your saved albums, followed artists, liked songs and playlists; album,
+  artist and playlist pages; search of your library and of Spotify;
+  hearts that save to Spotify; playlists made, renamed, reordered, added
+  to and taken from; and the player's buttons, the queue and the choice
+  of device. A playlist of someone else's whose songs Spotify will not
+  list plays whole.
+
+Aurelia is not affiliated with Spotify.
+
 ## Behind a network that blocks your server
 
 A network may block your server's address: its name does not resolve, or
@@ -592,7 +625,7 @@ Built with [MyGo](https://github.com/egoist/mygo). Icons by
 [go-mp3](https://github.com/hajimehoshi/go-mp3). Their licenses are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Aurelia is not affiliated with the Jellyfin project.
+Aurelia is not affiliated with the Jellyfin project or with Spotify.
 
 ## License
 

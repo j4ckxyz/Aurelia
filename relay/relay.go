@@ -123,7 +123,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v2/r/{room}", s.serveTunnel)
 	mux.HandleFunc("GET /v2/lookup", s.serveLookup)
 	old := func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "update Aurelia: this relay needs version 0.9.1 or later", http.StatusGone)
+		http.Error(w, "update Aurelia: this relay needs version 0.10.1 or later", http.StatusGone)
 	}
 	mux.HandleFunc("/v1/", old)
 	mux.HandleFunc("/r/", old)
