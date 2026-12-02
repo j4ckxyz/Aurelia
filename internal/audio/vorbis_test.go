@@ -39,7 +39,14 @@ func serve(t *testing.T, data []byte, bytesPerSecond int) func() (*File, error) 
 		}
 	}))
 	t.Cleanup(srv.Close)
-	cache, err := NewCache(t.TempDir(), 0, nil)
+	// Not t.TempDir: the cache may still hold the file open as the test
+	// ends, which Windows does not delete.
+	dir, err := os.MkdirTemp("", "aurelia-audio-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	cache, err := NewCache(dir, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
