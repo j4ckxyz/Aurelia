@@ -269,7 +269,10 @@ func cut(err error) bool {
 	msg := err.Error()
 	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || strings.HasSuffix(msg, "EOF") ||
 		strings.Contains(msg, "reset by peer") || strings.Contains(msg, "forcibly closed") ||
-		strings.Contains(msg, "connection was aborted") || strings.Contains(msg, "handshake failure")
+		strings.Contains(msg, "connection was aborted") || strings.Contains(msg, "handshake failure") ||
+		// Closed before the request went: net/http's word for a cut that
+		// comes first, as it often does on Windows.
+		strings.Contains(msg, "server closed idle connection")
 }
 
 // spotifyFriendly says what went wrong with Spotify, "" for an error that

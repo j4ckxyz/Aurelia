@@ -290,8 +290,10 @@ func (e *entry) release() {
 }
 
 // dropIdle lets go at once of the downloads nobody reads, which go on
-// a while otherwise: as the cache is done with.
+// a while otherwise: as the cache is done with. It returns once their
+// downloads have ended, and with them their part files are gone.
 func (c *Cache) dropIdle() {
+	var dropped []*entry
 	for {
 		c.mu.Lock()
 		var idle *entry
@@ -303,9 +305,17 @@ func (c *Cache) dropIdle() {
 		}
 		if idle == nil {
 			c.mu.Unlock()
-			return
+			break
 		}
+		dropped = append(dropped, idle)
 		idle.drop()
+	}
+	for _, e := range dropped {
+		e.mu.Lock()
+		for e.cancel != nil && !e.done {
+			e.cond.Wait()
+		}
+		e.mu.Unlock()
 	}
 }
 
