@@ -348,6 +348,71 @@ Other speakers
 - [ ] Bluetooth: what more than choosing it as the output is worth
       having (its name and battery, moving to it when it connects).
 
+### Spotify, asked for on 2026-12-02
+
+Spotify with feature parity to Jellyfin, for Premium users who bring a
+key (client ID) of their own, and set up as easily as can be. This comes
+ahead of the order under [Later](#later-one-player-for-everything), as
+it was asked for. Spotify's sound is played by Spotify Connect (its own
+app or a speaker), with Aurelia choosing and showing what plays: playing
+it inside Aurelia would take an unofficial, GPL library against
+Spotify's terms. So the equalizer, crossfade, normalization, the output
+device and downloads do not apply to it, and the app hides them.
+
+Everything below is written and passes tests against a fake Spotify
+(`internal/spotify/spotifytest`), with vet and the race detector clean.
+**None of it has been tried against the real Spotify yet**, so nothing
+moves to Done until it has.
+
+- [ ] Setting up: Jellyfin or Spotify chosen on the first page; for
+      Spotify, numbered steps: what is needed, then the dashboard opened
+      in the browser, the app's name, description and redirect URI to
+      copy, the client ID pasted back (checked), and signing in through
+      the browser (PKCE: no client secret). *(each step drawn and
+      checked in a test render)*
+  - [ ] Screenshots for the steps, from the user, blurred, in
+        `assets/spotify-setup/step-1..3.png`: the app shows them once
+        they are there.
+- [ ] The library: saved albums, followed artists, liked songs (their
+      albums known in part), playlists (own and followed), recently
+      played, and top songs and artists for Home and the page of what
+      is played most.
+- [ ] Pages: album, artist, playlist (a followed playlist plays as
+      Spotify's own, as the API no longer lists its songs), search with
+      Spotify's catalogue under the library's results.
+- [ ] Favorites (hearts save to and remove from Spotify), and playlists
+      made, renamed, deleted, added to (asking first about songs in them
+      already), taken from (with Undo) and reordered (Move Up and Down,
+      and dragging).
+- [ ] What Spotify cannot do is hidden: Jams, spatial audio, vinyl, the
+      equalizer and the rest of Aurelia's own sound, downloads,
+      scrobbling and Start Radio.
+- [ ] Playing: on the device chosen, or Spotify's app opened when there
+      is none; play, pause, seek, next, previous, shuffle, repeat,
+      volume, mute and the queue; what plays elsewhere shown and
+      followed.
+- [ ] Settings: the account, signing out, and the playback card that
+      says why the audio settings do not apply.
+- [ ] Tried with a real Premium account, in the app.
+
+### YouTube Music, looked into on 2026-12-02
+
+Asked: how feasible it would be, through a third-party API such as
+ytmusicapi. Not started; for the user to decide.
+
+- The library, search, playlists and likes could be read and written by
+  porting what ytmusicapi does to Go (it speaks YouTube Music's private
+  web API). It is unofficial and breaks when YouTube changes things.
+- Signing in: YouTube's OAuth for it stopped working in August 2025, so
+  only the browser's cookies, copied in by the user, are left.
+- The sound is not given by that API. It would take yt-dlp (with Deno
+  for YouTube's scripts), installed by the user, as Aurelia cannot ship
+  it; streams are signed and change.
+- It is against YouTube's terms, and accounts used this way risk being
+  closed. That goes against how this list has treated unofficial
+  playback (see Spotify above), so at most it would be an experiment,
+  off unless turned on, with that said plainly.
+
 ### Ideas from other players
 
 Taken from Spotify and from other clients of Jellyfin and Navidrome

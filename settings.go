@@ -140,155 +140,159 @@ func (a *App) settingsPage(c *ui.Context) {
 			}
 
 			a.settingsHead(c, "Playback")
-			a.card(c, func() {
-				normalize := func() {
-					if a.player.engine != nil {
-						a.player.engine.SetNormalize(a.settings.Normalize, a.settings.levelDB())
-					}
-					a.saveSettings()
-				}
-				a.setting(c, "Normalize volume", "Play every song about as loud, with the gain the server measured.", func() {
-					if ui.Switch(c.Key("normalize"), &a.settings.Normalize).Label("Normalize volume").Changed() {
-						normalize()
-					}
-				})
-				if a.settings.Normalize {
-					a.setting(c, "Volume level", "How loud that is. Louder suits a noisy room, and keeps the loudest moments of quiet recordings in check; Quieter leaves them all their range. It holds from the next song.", func() {
-						var names []string
-						at := "Normal"
-						for _, l := range levels {
-							names = append(names, l.name)
-							if l.id == a.settings.Level {
-								at = l.name
-							}
+			if a.isSpotify() {
+				a.spotifyPlaybackCard(c)
+			} else {
+				a.card(c, func() {
+					normalize := func() {
+						if a.player.engine != nil {
+							a.player.engine.SetNormalize(a.settings.Normalize, a.settings.levelDB())
 						}
-						if ui.Select(c.Key("level"), &at, names).Width(170).Label("Volume level").Changed() {
-							for _, l := range levels {
-								if l.name == at {
-									a.settings.Level = l.id
-								}
-							}
+						a.saveSettings()
+					}
+					a.setting(c, "Normalize volume", "Play every song about as loud, with the gain the server measured.", func() {
+						if ui.Switch(c.Key("normalize"), &a.settings.Normalize).Label("Normalize volume").Changed() {
 							normalize()
 						}
 					})
-				}
-				a.setting(c, "Streaming quality", "Original plays files as they are. Lower rates have the server convert to MP3, for slow or metered connections.", func() {
-					q := qualities[indexOf(qualityRates, a.settings.MaxBitrate)]
-					if ui.Select(c.Key("quality"), &q, qualities).Width(150).Changed() {
-						for i, name := range qualities {
-							if name == q {
-								a.settings.MaxBitrate = qualityRates[i]
+					if a.settings.Normalize {
+						a.setting(c, "Volume level", "How loud that is. Louder suits a noisy room, and keeps the loudest moments of quiet recordings in check; Quieter leaves them all their range. It holds from the next song.", func() {
+							var names []string
+							at := "Normal"
+							for _, l := range levels {
+								names = append(names, l.name)
+								if l.id == a.settings.Level {
+									at = l.name
+								}
 							}
-						}
-						a.saveSettings()
-					}
-				})
-				a.setting(c, "Crossfade", "The end of a song and the start of the next are heard together. Songs that follow each other on an album are not faded into, as albums are meant to be heard.", func() {
-					at := crossfadeName(a.settings.CrossfadeSecs)
-					if ui.Select(c.Key("crossfade"), &at, crossfadeNames()).Width(150).Label("Crossfade").Changed() {
-						a.settings.CrossfadeSecs = crossfadeSecs(at)
-						if e := a.player.engine; e != nil {
-							e.SetCrossfade(time.Duration(a.settings.CrossfadeSecs) * time.Second)
-						}
-						a.saveSettings()
-					}
-				})
-				a.setting(c, "Look up missing lyrics", "When the server has no lyrics for a song, ask LRCLIB, a free database of them. It is told the song's artist, title, album and length, and nothing else.", func() {
-					if ui.Switch(c.Key("lrclib"), &a.settings.Lrclib).Label("Look up missing lyrics").Changed() {
-						a.lyrics.asked = map[string]bool{} // songs without lyrics are asked of it now
-						for id, lines := range a.lyrics.bySong {
-							if len(lines) == 0 {
-								delete(a.lyrics.bySong, id)
+							if ui.Select(c.Key("level"), &at, names).Width(170).Label("Volume level").Changed() {
+								for _, l := range levels {
+									if l.name == at {
+										a.settings.Level = l.id
+									}
+								}
+								normalize()
 							}
-						}
-						a.saveSettings()
+						})
 					}
-				})
-				a.setting(c, "Keep playing similar songs", "When the queue ends, go on with songs the server finds like the last one. Off, the music stops.", func() {
-					if ui.Switch(c.Key("autoplay"), &a.settings.Autoplay).Label("Keep playing similar songs").Changed() {
-						a.player.armNext() // the song playing may be the last
-						a.saveSettings()
-					}
-				})
-				if time.Since(a.output.readAt) > outputMaxAge {
-					a.readOutputs(a.settleOutput) // what is plugged in changes
-				}
-				a.setting(c, "Output device", a.outputHelp(), func() {
-					names, ids := []string{"System default"}, []string{""}
-					for _, d := range a.output.devices {
-						name := d.Name
-						for slices.Contains(names, name) {
-							name += " "
-						}
-						names, ids = append(names, name), append(ids, d.ID)
-					}
-					at := 0
-					switch {
-					case a.settings.OutputDevice == "":
-					case slices.Contains(ids, a.settings.OutputDevice):
-						at = slices.Index(ids, a.settings.OutputDevice)
-					default:
-						// Chosen, and not plugged in: it stays chosen.
-						names, ids = append(names, a.settings.OutputName+" (not connected)"), append(ids, a.settings.OutputDevice)
-						at = len(ids) - 1
-					}
-					pick := names[at]
-					if ui.Select(c.Key("output"), &pick, names).Width(260).Label("Output device").Changed() {
-						if i := slices.Index(names, pick); i >= 0 && ids[i] != a.settings.OutputDevice {
-							name := strings.TrimSpace(strings.TrimSuffix(names[i], " (not connected)"))
-							if ids[i] == "" {
-								name = ""
+					a.setting(c, "Streaming quality", "Original plays files as they are. Lower rates have the server convert to MP3, for slow or metered connections.", func() {
+						q := qualities[indexOf(qualityRates, a.settings.MaxBitrate)]
+						if ui.Select(c.Key("quality"), &q, qualities).Width(150).Changed() {
+							for i, name := range qualities {
+								if name == q {
+									a.settings.MaxBitrate = qualityRates[i]
+								}
 							}
-							a.chooseOutput(ids[i], name)
+							a.saveSettings()
 						}
-					}
-				})
-				a.setting(c, "Equalizer", eqSummary(&a.settings), func() {
-					if a.pillButton(c, "sliders-horizontal", "Open", false).Clicked() {
-						a.goTo("/equalizer")
-					}
-				})
-				a.setting(c, "Spatial audio", a.spatialHelp(), func() {
-					at := spatialName(a.settings.Spatial)
-					names := make([]string, len(spatialChoices))
-					for i, ch := range spatialChoices {
-						names[i] = ch.name
-					}
-					if ui.Select(c.Key("spatial"), &at, names).Width(170).Label("Spatial audio").Changed() {
-						for _, ch := range spatialChoices {
-							if ch.name == at {
-								a.setSpatial(ch.id)
-							}
-						}
-					}
-				})
-				a.vinylSettings(c)
-				a.setting(c, "Mono audio", "Play the left and right channels as one in both, as for listening with one earphone.", func() {
-					if ui.Switch(c.Key("mono"), &a.settings.Mono).Label("Mono audio").Changed() {
-						a.applyEffects()
-						a.saveSettings()
-					}
-				})
-				a.setting(c, "Balance", "Left or right: "+balanceText(a.settings.Balance)+".", func() {
-					s := ui.Slider(c.Key("balance"), &a.settings.Balance, -1, 1).Width(180).Step(0.05).Label("Balance")
-					if s.Changed() {
-						if math.Abs(a.settings.Balance) < 0.04 {
-							a.settings.Balance = 0 // the middle holds
-						}
-						a.applyEffects()
-						a.balanceDirty = true
-					}
-					if a.balanceDirty && !s.Pressed() {
-						a.balanceDirty = false
-						a.saveSettings()
-					}
-				})
-				if a.player.err != nil {
-					a.setting(c, "No sound", "The sound card could not be opened: "+a.player.err.Error(), func() {
-						ui.Icon(c, icon("circle-alert")).Size(18, 18).TextColor(p.danger)
 					})
-				}
-			})
+					a.setting(c, "Crossfade", "The end of a song and the start of the next are heard together. Songs that follow each other on an album are not faded into, as albums are meant to be heard.", func() {
+						at := crossfadeName(a.settings.CrossfadeSecs)
+						if ui.Select(c.Key("crossfade"), &at, crossfadeNames()).Width(150).Label("Crossfade").Changed() {
+							a.settings.CrossfadeSecs = crossfadeSecs(at)
+							if e := a.player.engine; e != nil {
+								e.SetCrossfade(time.Duration(a.settings.CrossfadeSecs) * time.Second)
+							}
+							a.saveSettings()
+						}
+					})
+					a.setting(c, "Look up missing lyrics", "When the server has no lyrics for a song, ask LRCLIB, a free database of them. It is told the song's artist, title, album and length, and nothing else.", func() {
+						if ui.Switch(c.Key("lrclib"), &a.settings.Lrclib).Label("Look up missing lyrics").Changed() {
+							a.lyrics.asked = map[string]bool{} // songs without lyrics are asked of it now
+							for id, lines := range a.lyrics.bySong {
+								if len(lines) == 0 {
+									delete(a.lyrics.bySong, id)
+								}
+							}
+							a.saveSettings()
+						}
+					})
+					a.setting(c, "Keep playing similar songs", "When the queue ends, go on with songs the server finds like the last one. Off, the music stops.", func() {
+						if ui.Switch(c.Key("autoplay"), &a.settings.Autoplay).Label("Keep playing similar songs").Changed() {
+							a.player.armNext() // the song playing may be the last
+							a.saveSettings()
+						}
+					})
+					if time.Since(a.output.readAt) > outputMaxAge {
+						a.readOutputs(a.settleOutput) // what is plugged in changes
+					}
+					a.setting(c, "Output device", a.outputHelp(), func() {
+						names, ids := []string{"System default"}, []string{""}
+						for _, d := range a.output.devices {
+							name := d.Name
+							for slices.Contains(names, name) {
+								name += " "
+							}
+							names, ids = append(names, name), append(ids, d.ID)
+						}
+						at := 0
+						switch {
+						case a.settings.OutputDevice == "":
+						case slices.Contains(ids, a.settings.OutputDevice):
+							at = slices.Index(ids, a.settings.OutputDevice)
+						default:
+							// Chosen, and not plugged in: it stays chosen.
+							names, ids = append(names, a.settings.OutputName+" (not connected)"), append(ids, a.settings.OutputDevice)
+							at = len(ids) - 1
+						}
+						pick := names[at]
+						if ui.Select(c.Key("output"), &pick, names).Width(260).Label("Output device").Changed() {
+							if i := slices.Index(names, pick); i >= 0 && ids[i] != a.settings.OutputDevice {
+								name := strings.TrimSpace(strings.TrimSuffix(names[i], " (not connected)"))
+								if ids[i] == "" {
+									name = ""
+								}
+								a.chooseOutput(ids[i], name)
+							}
+						}
+					})
+					a.setting(c, "Equalizer", eqSummary(&a.settings), func() {
+						if a.pillButton(c, "sliders-horizontal", "Open", false).Clicked() {
+							a.goTo("/equalizer")
+						}
+					})
+					a.setting(c, "Spatial audio", a.spatialHelp(), func() {
+						at := spatialName(a.settings.Spatial)
+						names := make([]string, len(spatialChoices))
+						for i, ch := range spatialChoices {
+							names[i] = ch.name
+						}
+						if ui.Select(c.Key("spatial"), &at, names).Width(170).Label("Spatial audio").Changed() {
+							for _, ch := range spatialChoices {
+								if ch.name == at {
+									a.setSpatial(ch.id)
+								}
+							}
+						}
+					})
+					a.vinylSettings(c)
+					a.setting(c, "Mono audio", "Play the left and right channels as one in both, as for listening with one earphone.", func() {
+						if ui.Switch(c.Key("mono"), &a.settings.Mono).Label("Mono audio").Changed() {
+							a.applyEffects()
+							a.saveSettings()
+						}
+					})
+					a.setting(c, "Balance", "Left or right: "+balanceText(a.settings.Balance)+".", func() {
+						s := ui.Slider(c.Key("balance"), &a.settings.Balance, -1, 1).Width(180).Step(0.05).Label("Balance")
+						if s.Changed() {
+							if math.Abs(a.settings.Balance) < 0.04 {
+								a.settings.Balance = 0 // the middle holds
+							}
+							a.applyEffects()
+							a.balanceDirty = true
+						}
+						if a.balanceDirty && !s.Pressed() {
+							a.balanceDirty = false
+							a.saveSettings()
+						}
+					})
+					if a.player.err != nil {
+						a.setting(c, "No sound", "The sound card could not be opened: "+a.player.err.Error(), func() {
+							ui.Icon(c, icon("circle-alert")).Size(18, 18).TextColor(p.danger)
+						})
+					}
+				})
+			}
 
 			a.settingsHead(c, "Desktop")
 			a.card(c, func() {
@@ -306,36 +310,40 @@ func (a *App) settingsPage(c *ui.Context) {
 					}
 				})
 			})
-			a.settingsHead(c, "Scrobbling")
-			a.card(c, func() { a.scrobbleSettings(c) })
+			if !a.isSpotify() { // Spotify scrobbles what it plays itself
+				a.settingsHead(c, "Scrobbling")
+				a.card(c, func() { a.scrobbleSettings(c) })
+			}
 			a.settingsHead(c, "Connection")
 			a.connectionCard(c)
 
 			a.settingsHead(c, "Storage")
 			a.card(c, func() {
 				d := a.downloads
-				a.setting(c, "Downloads", fmt.Sprintf("%s kept to play without the server, using %s. They stay until you remove them.", count(len(d.done), "song", "songs"), bytesText(d.size())), func() {
-					if a.pillButton(c, "", "Manage", false).Clicked() {
-						a.goTo("/downloads")
-					}
-				})
-				a.setting(c, "Songs played lately", fmt.Sprintf("Kept for a while so that they start at once and play again without the network. Using %s; the oldest make room.", bytesText(a.sizes.audio)), func() {
-					lim := cacheLimits[indexOf(cacheLimitMB, a.settings.AudioCacheMB)]
-					if ui.Select(c.Key("cache"), &lim, cacheLimits).Width(110).Changed() {
-						for i, name := range cacheLimits {
-							if name == lim {
-								a.settings.AudioCacheMB = cacheLimitMB[i]
-							}
+				if !a.isSpotify() {
+					a.setting(c, "Downloads", fmt.Sprintf("%s kept to play without the server, using %s. They stay until you remove them.", count(len(d.done), "song", "songs"), bytesText(d.size())), func() {
+						if a.pillButton(c, "", "Manage", false).Clicked() {
+							a.goTo("/downloads")
 						}
-						a.player.cache.SetMaxBytes(int64(a.settings.AudioCacheMB) << 20)
-						a.saveSettings()
-						a.sizes.at = time.Time{}
-					}
-					if a.pillButton(c, "", "Clear", false).Clicked() {
-						a.player.cache.Clear()
-						a.sizes.at = time.Time{}
-					}
-				})
+					})
+					a.setting(c, "Songs played lately", fmt.Sprintf("Kept for a while so that they start at once and play again without the network. Using %s; the oldest make room.", bytesText(a.sizes.audio)), func() {
+						lim := cacheLimits[indexOf(cacheLimitMB, a.settings.AudioCacheMB)]
+						if ui.Select(c.Key("cache"), &lim, cacheLimits).Width(110).Changed() {
+							for i, name := range cacheLimits {
+								if name == lim {
+									a.settings.AudioCacheMB = cacheLimitMB[i]
+								}
+							}
+							a.player.cache.SetMaxBytes(int64(a.settings.AudioCacheMB) << 20)
+							a.saveSettings()
+							a.sizes.at = time.Time{}
+						}
+						if a.pillButton(c, "", "Clear", false).Clicked() {
+							a.player.cache.Clear()
+							a.sizes.at = time.Time{}
+						}
+					})
+				}
 				a.setting(c, "Pictures", fmt.Sprintf("Album and artist pictures, kept so that they show at once. Using %s; those shown longest ago make room.", bytesText(a.sizes.images)), func() {
 					lim := pictureLimits[indexOf(pictureLimitMB, a.settings.PictureCacheMB)]
 					if ui.Select(c.Key("pictures"), &lim, pictureLimits).Width(110).Changed() {
@@ -375,15 +383,24 @@ func (a *App) settingsPage(c *ui.Context) {
 						a.sync()
 					}
 				})
-				a.setting(c, "Other people's playlists", "Show the playlists that others on the server made public, among your own.", func() {
-					if ui.Switch(c.Key("others-playlists"), &a.settings.OthersPlaylists).Label("Other people's playlists").Changed() {
-						a.saveSettings()
-					}
-				})
+				if !a.isSpotify() {
+					a.setting(c, "Other people's playlists", "Show the playlists that others on the server made public, among your own.", func() {
+						if ui.Switch(c.Key("others-playlists"), &a.settings.OthersPlaylists).Label("Other people's playlists").Changed() {
+							a.saveSettings()
+						}
+					})
+				}
 			})
 
 			a.settingsHead(c, "Account")
 			a.card(c, func() {
+				if s := a.settings.Spotify; s != nil {
+					a.setting(c, s.UserName, "Spotify, through your app "+s.ClientID[:min(6, len(s.ClientID))]+"…", func() {
+						if a.pillButton(c, "log-out", "Sign out", false).Clicked() {
+							a.signOut()
+						}
+					})
+				}
 				if s := a.settings.Session; s != nil {
 					a.setting(c, s.UserName, s.ServerName+" · "+s.Server, func() {
 						if a.pillButton(c, "log-out", "Sign out", false).Clicked() {
@@ -396,12 +413,14 @@ func (a *App) settingsPage(c *ui.Context) {
 			a.settingsHead(c, "Updates")
 			a.updatesCard(c)
 
-			a.settingsHead(c, "Beta")
-			a.card(c, func() { a.jamSettings(c) })
+			if !a.isSpotify() { // a Jam plays from a Jellyfin server
+				a.settingsHead(c, "Beta")
+				a.card(c, func() { a.jamSettings(c) })
+			}
 
 			a.settingsHead(c, "About")
 			a.card(c, func() {
-				a.setting(c, "About Aurelia", "A native music player for Jellyfin, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license. Aurelia is not affiliated with the Jellyfin project.", nil2)
+				a.setting(c, "About Aurelia", "A native music player for Jellyfin and Spotify, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license. Aurelia is not affiliated with the Jellyfin project or with Spotify.", nil2)
 			})
 		})
 	})
@@ -651,4 +670,23 @@ func crossfadeSecs(name string) int {
 		}
 	}
 	return 0
+}
+
+// spotifyPlaybackCard is the playback settings that hold with Spotify,
+// which makes the sound itself: the rest are Aurelia's own sound's.
+func (a *App) spotifyPlaybackCard(c *ui.Context) {
+	a.card(c, func() {
+		a.setting(c, "Played by Spotify", "Spotify makes the sound, in its app or on a speaker: the equalizer, normalizing, crossfade and the output device are set there, in Spotify's own settings.", func() {})
+		a.setting(c, "Look up missing lyrics", "Ask LRCLIB, a free database of lyrics, for those of the song playing. It is told the song's artist, title, album and length, and nothing else.", func() {
+			if ui.Switch(c.Key("lrclib"), &a.settings.Lrclib).Label("Look up missing lyrics").Changed() {
+				a.lyrics.asked = map[string]bool{}
+				for id, lines := range a.lyrics.bySong {
+					if len(lines) == 0 {
+						delete(a.lyrics.bySong, id)
+					}
+				}
+				a.saveSettings()
+			}
+		})
+	})
 }

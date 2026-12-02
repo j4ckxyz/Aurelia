@@ -22,6 +22,7 @@ import (
 
 	"aurelia/internal/jellyfin"
 	"aurelia/internal/library"
+	"aurelia/internal/spotify"
 	"aurelia/internal/theme"
 )
 
@@ -77,9 +78,14 @@ type App struct {
 	toldAt   time.Time
 	toldFrom time.Duration
 
-	// client is read by other goroutines through clientNow.
+	// client is read by other goroutines through clientNow, and spot,
+	// Spotify's in its place, through spotNow.
 	mu     sync.Mutex
 	client *jellyfin.Client
+	spot   *spotify.Client
+	// spotty is what is known of the user's Spotify beyond the library
+	// (spotify.go).
+	spotty spotState
 
 	lib    *library.Library
 	libGen int // counts the libraries shown, for what is derived of them
@@ -187,6 +193,9 @@ func newApp(d dirs, silent bool) *App {
 	if s := a.settings.Session; s != nil {
 		a.client = jellyfin.New(*s)
 	}
+	if s := a.settings.Spotify; s != nil {
+		a.spot = spotify.New(*s, a.keepSpotify)
+	}
 	a.resetJam()
 	a.initTail()
 	return a
@@ -274,6 +283,14 @@ func unreachable(err error) bool {
 // start loads what the last run kept and signs in.
 func (a *App) start() {
 	switch {
+	case a.settings.Spotify != nil:
+		a.openLibrary()
+		a.spotifyStart()
+		go func() {
+			for range time.Tick(30 * time.Minute) {
+				a.update(a.sync)
+			}
+		}()
 	case a.settings.Session != nil:
 		a.openLibrary()
 		a.listen() // for the orders of other devices
@@ -290,8 +307,27 @@ func (a *App) start() {
 	}
 }
 
-// signedIn reports whether a session is open.
-func (a *App) signedIn() bool { return a.settings.Session != nil }
+// signedIn reports whether a session is open, of a server or of Spotify.
+func (a *App) signedIn() bool { return a.settings.Session != nil || a.settings.Spotify != nil }
+
+// account names the session open, for what is kept of it on disk: ""
+// when there is none.
+func (a *App) account() string {
+	switch {
+	case a.settings.Spotify != nil:
+		return a.settings.Spotify.Key()
+	case a.settings.Session != nil:
+		return a.settings.Session.ServerID + "-" + a.settings.Session.UserID
+	}
+	return ""
+}
+
+// online reports whether there is a service to ask: a server, or
+// Spotify.
+func (a *App) online() bool { return a.clientNow() != nil || a.spotNow() != nil }
+
+// isSpotify reports whether the library is Spotify's.
+func (a *App) isSpotify() bool { return a.settings.Spotify != nil }
 
 func deviceName() string {
 	host, _ := os.Hostname()
@@ -351,7 +387,11 @@ func (a *App) signOut() {
 	a.stopJam()
 	a.player.stop()
 	a.setClient(nil)
+	a.setSpot(nil)
 	a.settings.Session = nil
+	a.settings.Spotify = nil
+	a.spotty = spotState{}
+	a.queueRestored = false
 	a.saveSettings()
 	a.setLibrary(library.Empty())
 	a.syncErr = ""
@@ -367,16 +407,16 @@ func (a *App) signOut() {
 // openLibrary shows the library kept on disk, at once, and then reads the
 // server's in the background.
 func (a *App) openLibrary() {
-	sess := a.settings.Session
-	if sess == nil {
+	acct := a.account()
+	if acct == "" {
 		return
 	}
-	path := a.dirs.libraryFile(sess)
+	path := a.dirs.libraryFile(acct)
 	go func() {
 		l, err := library.Load(path)
 		debug.FreeOSMemory() // what reading the file took
 		a.update(func() {
-			if err == nil && a.settings.Session == sess {
+			if err == nil && a.account() == acct {
 				a.setLibrary(l)
 			}
 			a.sync()
@@ -386,31 +426,40 @@ func (a *App) openLibrary() {
 
 // sync reads the library from the server, unless it is being read.
 func (a *App) sync() {
-	c := a.clientNow()
-	sess := a.settings.Session
-	if a.syncing || c == nil || sess == nil {
+	c, sc := a.clientNow(), a.spotNow()
+	acct := a.account()
+	if a.syncing || c == nil && sc == nil || acct == "" {
 		return
 	}
 	a.syncing, a.syncErr, a.progress = true, "", library.Progress{}
-	path := a.dirs.libraryFile(sess)
+	path := a.dirs.libraryFile(acct)
+	prev := a.lib
 	go func() {
 		var last time.Time
-		data, err := library.Sync(context.Background(), c, func(p library.Progress) {
+		progress := func(p library.Progress) {
 			// The view need not hear of every page.
 			if now := time.Now(); now.Sub(last) > 100*time.Millisecond || p.Done == p.Total {
 				last = now
 				a.update(func() { a.progress = p })
 			}
-		}, func(first *library.Data) {
+		}
+		partial := func(first *library.Data) {
 			// A first run has nothing to show yet: the albums and the
 			// artists, while the songs come.
 			l := library.Build(*first)
 			a.update(func() {
-				if a.settings.Session == sess && a.lib.IsEmpty() {
+				if a.account() == acct && a.lib.IsEmpty() {
 					a.setLibrary(l)
 				}
 			})
-		})
+		}
+		var data *library.Data
+		var err error
+		if sc != nil {
+			data, err = library.SyncSpotify(context.Background(), sc, prev, progress, partial)
+		} else {
+			data, err = library.Sync(context.Background(), c, progress, partial)
+		}
 		var l *library.Library
 		if err == nil {
 			l = library.Build(*data)
@@ -424,13 +473,17 @@ func (a *App) sync() {
 			// What reading the library took goes back to the system,
 			// once the library before this one is let go.
 			defer time.AfterFunc(2*time.Second, debug.FreeOSMemory)
-			if a.settings.Session != sess {
+			if a.account() != acct {
 				return // signed out meanwhile
 			}
 			switch {
 			case errors.Is(err, jellyfin.ErrUnauthorized):
 				a.signOut()
 				a.login.err = "The server no longer accepts this sign-in. Sign in again."
+			case errors.Is(err, spotify.ErrUnauthorized):
+				a.signOut()
+				a.login.spotify = true
+				a.login.err = "Spotify no longer accepts this sign-in. Sign in again."
 			case err != nil:
 				a.syncErr = friendly(err)
 				a.offline = true
@@ -476,8 +529,7 @@ func (a *App) setLibrary(l *library.Library) {
 // few at a time behind everything else, so that scrolling the library
 // never waits for the network.
 func (a *App) warmImages() {
-	c := a.clientNow()
-	if c == nil {
+	if !a.online() {
 		return
 	}
 	px := a.pixels(tileArt)
@@ -487,13 +539,13 @@ func (a *App) warmImages() {
 	albums := slices.Clone(a.albumsBy("Recently Added"))
 	for _, al := range albums[:min(len(albums), budget)] {
 		if al.ImageTag != "" {
-			a.images.warm(imageKey(al.ID, al.ImageTag, px), c.ImageURL(al.ID, "Primary", al.ImageTag, px))
+			a.images.warm(imageKey(al.ID, al.ImageTag, px), a.imageURL(al.ID, al.ImageTag, px))
 		}
 	}
 	budget -= len(albums)
 	for i := range a.lib.Artists {
 		if ar := &a.lib.Artists[i]; ar.ImageTag != "" && i < budget {
-			a.images.warm(imageKey(ar.ID, ar.ImageTag, px), c.ImageURL(ar.ID, "Primary", ar.ImageTag, px))
+			a.images.warm(imageKey(ar.ID, ar.ImageTag, px), a.imageURL(ar.ID, ar.ImageTag, px))
 		}
 	}
 }
@@ -501,24 +553,23 @@ func (a *App) warmImages() {
 // pinArt keeps the pictures of an item for good, at the sizes the app
 // shows them, as those of what is downloaded.
 func (a *App) pinArt(id, tag string) {
-	c := a.clientNow()
-	if c == nil || id == "" || tag == "" {
+	if !a.online() || id == "" || tag == "" {
 		return
 	}
 	for _, dip := range []float32{thumbArt, tileArt, heroArt} {
 		px := a.pixels(dip)
-		a.images.pin(imageKey(id, tag, px), c.ImageURL(id, "Primary", tag, px))
+		a.images.pin(imageKey(id, tag, px), a.imageURL(id, tag, px))
 	}
 }
 
 // saveQueue keeps the queue for the next run.
 func (a *App) saveQueue() {
-	sess := a.settings.Session
-	if sess == nil || a.player.far != nil || a.jam.guest != nil {
+	acct := a.queueKey()
+	if acct == "" || a.player.far != nil || a.jam.guest != nil {
 		return // another device's queue is its own, and a Jam's the host's
 	}
 	p := a.player
-	q := savedQueue{Server: sess.ServerID + "/" + sess.UserID, Position: p.state().Position.Seconds()}
+	q := savedQueue{Server: acct, Position: p.state().Position.Seconds()}
 	var end int
 	q.Songs, q.Index, end = keptAround(p.queue, p.index)
 	q.Added = max(0, min(p.added, end-p.index-1))
@@ -573,8 +624,8 @@ func keptAround(songs []*library.Song, i int) (ids []string, at, end int) {
 // restoreQueue brings back the queue of the last run, once the library
 // that holds its songs shows.
 func (a *App) restoreQueue() {
-	sess := a.settings.Session
-	if a.queueRestored || sess == nil || len(a.lib.Songs) == 0 {
+	acct := a.queueKey()
+	if a.queueRestored || acct == "" || len(a.lib.Songs) == 0 {
 		return
 	}
 	a.queueRestored = true
@@ -583,7 +634,7 @@ func (a *App) restoreQueue() {
 		return
 	}
 	var q savedQueue
-	if json.Unmarshal(b, &q) != nil || q.Server != sess.ServerID+"/"+sess.UserID {
+	if json.Unmarshal(b, &q) != nil || q.Server != acct {
 		return
 	}
 	// The song that played, or when it is gone from the library the next
@@ -623,6 +674,10 @@ func (a *App) restoreQueue() {
 // setFavorite marks a song, an album or an artist, here at once and on
 // the server.
 func (a *App) setFavorite(id string, fav *bool, on bool) {
+	if sc := a.spotNow(); sc != nil {
+		a.spotifyFavorite(sc, id, fav, on)
+		return
+	}
 	c := a.clientNow()
 	if c == nil {
 		return
@@ -650,6 +705,17 @@ func (a *App) setFavorite(id string, fav *bool, on bool) {
 			})
 		}
 	}()
+}
+
+// queueKey names the account a saved queue is of.
+func (a *App) queueKey() string {
+	switch {
+	case a.settings.Spotify != nil:
+		return a.settings.Spotify.Key()
+	case a.settings.Session != nil:
+		return a.settings.Session.ServerID + "/" + a.settings.Session.UserID
+	}
+	return ""
 }
 
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }

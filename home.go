@@ -19,6 +19,10 @@ const quickMin = 250
 // played lately, what is new, and what is played most.
 func (a *App) homePage(c *ui.Context) {
 	if a.lib.IsEmpty() {
+		if a.isSpotify() {
+			a.loadingOr(c, "disc-3", "No music yet", "Your Spotify library has no albums or liked songs yet. Save some in Spotify, or find them here with Search, and they show here.")
+			return
+		}
 		a.loadingOr(c, "disc-3", "No music yet", "This server's library has no albums. Add music to Jellyfin and it shows here.")
 		return
 	}
@@ -105,7 +109,9 @@ func (a *App) homePage(c *ui.Context) {
 				favorites = append(favorites, &a.lib.Albums[i])
 			}
 		}
-		albums("Favorite albums", favorites, nil)
+		if !a.isSpotify() { // on Spotify every album saved is one
+			albums("Favorite albums", favorites, nil)
+		}
 		// A different handful each time the library is read.
 		if n := len(a.lib.Albums); n > cols {
 			rng := mrand.New(mrand.NewPCG(uint64(a.libGen), uint64(n)))
@@ -246,6 +252,17 @@ func (a *App) topArtists() []*library.Artist {
 	if s.key == key {
 		return s.list
 	}
+	if len(a.lib.TopArtists) > 0 {
+		// The service says which, as Spotify does.
+		var list []*library.Artist
+		for _, id := range a.lib.TopArtists {
+			if ar := a.lib.Artist(id); ar != nil {
+				list = append(list, ar)
+			}
+		}
+		s.key, s.list = key, list[:min(len(list), 24)]
+		return s.list
+	}
 	plays := map[string]int{}
 	for i := range a.lib.Songs {
 		sg := &a.lib.Songs[i]
@@ -277,6 +294,19 @@ func (a *App) topArtists() []*library.Artist {
 // of "Jump back in" since they were last played, and those played most.
 func (a *App) recentAlbums() (recent, most []*library.Album) {
 	all, most, last := a.playedAlbums()
+	if len(a.lib.TopSongs) > 0 {
+		// The albums of the songs played most, as the service tells them.
+		most = most[:0:0]
+		seen := map[string]bool{}
+		for _, id := range a.lib.TopSongs {
+			if s := a.lib.Song(id); s != nil && !seen[s.AlbumID] {
+				seen[s.AlbumID] = true
+				if al := a.lib.Album(s.AlbumID); al != nil && len(most) < 24 {
+					most = append(most, al)
+				}
+			}
+		}
+	}
 	for _, al := range all {
 		if at, hidden := a.settings.HiddenRecent[al.ID]; hidden && last[al] <= at {
 			continue

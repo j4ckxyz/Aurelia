@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"aurelia/internal/jellyfin"
 	"aurelia/internal/library"
+	"aurelia/internal/spotify"
 )
 
 // Playlists made and changed here, on the server: new ones, songs added
@@ -86,8 +88,8 @@ func (a *App) promptDialog(c *ui.Context) {
 func (a *App) ownPlaylists() []*library.Playlist {
 	var own []*library.Playlist
 	for i := range a.lib.Playlists {
-		if !a.lib.Playlists[i].Others {
-			own = append(own, &a.lib.Playlists[i])
+		if pl := &a.lib.Playlists[i]; !pl.Others && !pl.Followed {
+			own = append(own, pl)
 		}
 	}
 	return own
@@ -96,14 +98,25 @@ func (a *App) ownPlaylists() []*library.Playlist {
 // playlistDo runs a change of the server in the background, and then, on
 // the interface's goroutine, what follows it.
 func (a *App) playlistDo(what string, call func(ctx context.Context, c *jellyfin.Client) error, then func()) {
-	cl := a.clientNow()
-	if cl == nil {
+	a.playlistChange(what, call, nil, then)
+}
+
+// playlistChange is playlistDo for a server or for Spotify: the call of
+// the one signed in to is made.
+func (a *App) playlistChange(what string, call func(ctx context.Context, c *jellyfin.Client) error, spot func(ctx context.Context, sc *spotify.Client) error, then func()) {
+	cl, sc := a.clientNow(), a.spotNow()
+	if sc != nil && spot == nil || sc == nil && (cl == nil || call == nil) {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		err := call(ctx, cl)
+		var err error
+		if sc != nil {
+			err = spot(ctx, sc)
+		} else {
+			err = call(ctx, cl)
+		}
 		a.update(func() {
 			if err != nil {
 				a.toastError(what, err)
@@ -122,6 +135,10 @@ func (a *App) refreshPlaylists(then func()) { a.readPlaylists("", then) }
 // readPlaylists reads the user's playlists again, and shows them. made is
 // one the user just made here, which is theirs without asking.
 func (a *App) readPlaylists(made string, then func()) {
+	if sc := a.spotNow(); sc != nil {
+		a.refreshSpotifyPlaylists(sc, then)
+		return
+	}
 	cl := a.clientNow()
 	if cl == nil {
 		return
@@ -188,8 +205,8 @@ func songIDs(songs []*library.Song) []string {
 // user is asked when they are all there are, and otherwise they are left
 // out.
 func (a *App) addToPlaylist(pl *library.Playlist, songs []*library.Song) {
-	cl := a.clientNow()
-	if len(songs) == 0 || cl == nil {
+	cl, sc := a.clientNow(), a.spotNow()
+	if len(songs) == 0 || cl == nil && sc == nil {
 		return
 	}
 	id := pl.ID
@@ -198,12 +215,28 @@ func (a *App) addToPlaylist(pl *library.Playlist, songs []*library.Song) {
 		defer cancel()
 		// When the playlist cannot be read, the songs are added as asked:
 		// the server tells if it refuses them.
-		items, err := cl.PlaylistItems(ctx, id)
+		var ids []string
+		var err error
+		if sc != nil {
+			var items []spotify.PlaylistItem
+			items, err = sc.PlaylistItems(ctx, id)
+			for _, it := range items {
+				if t := it.Song(); t != nil {
+					ids = append(ids, t.ID)
+				}
+			}
+		} else {
+			var items []jellyfin.Item
+			items, err = cl.PlaylistItems(ctx, id)
+			for _, it := range items {
+				ids = append(ids, it.ID)
+			}
+		}
 		a.update(func() {
 			in := map[string]bool{}
 			if err == nil {
-				for _, it := range items {
-					in[it.ID] = true
+				for _, id := range ids {
+					in[id] = true
 				}
 			}
 			fresh, already := splitAdded(songs, in)
@@ -243,8 +276,10 @@ func splitAdded(songs []*library.Song, in map[string]bool) (fresh, already []*li
 // many were left out, being in it already, for the toast to tell.
 func (a *App) addSongsToPlaylist(pl *library.Playlist, songs []*library.Song, skipped int) {
 	id, name, n := pl.ID, pl.Name, len(songs)
-	a.playlistDo("Could not add to "+name, func(ctx context.Context, c *jellyfin.Client) error {
+	a.playlistChange("Could not add to "+name, func(ctx context.Context, c *jellyfin.Client) error {
 		return c.AddToPlaylist(ctx, id, songIDs(songs))
+	}, func(ctx context.Context, sc *spotify.Client) error {
+		return sc.AddToPlaylist(ctx, id, trackURIs(songs))
 	}, func() {
 		msg := "Added " + count(n, "song", "songs") + " to " + name
 		if skipped > 0 {
@@ -262,8 +297,11 @@ func (a *App) newPlaylist(songs []*library.Song, suggest string) {
 		title: "New playlist", field: true, value: suggest, confirm: "Create",
 		run: func(name string) {
 			var made string
-			a.playlistDo("Could not make the playlist", func(ctx context.Context, c *jellyfin.Client) (err error) {
+			a.playlistChange("Could not make the playlist", func(ctx context.Context, c *jellyfin.Client) (err error) {
 				made, err = c.CreatePlaylist(ctx, name, songIDs(songs))
+				return err
+			}, func(ctx context.Context, sc *spotify.Client) error {
+				_, err := sc.CreatePlaylist(ctx, name, trackURIs(songs))
 				return err
 			}, func() {
 				a.toast("Made the playlist " + name)
@@ -279,8 +317,10 @@ func (a *App) renamePlaylist(pl *library.Playlist) {
 	a.ask(promptState{
 		title: "Rename the playlist", field: true, value: pl.Name, confirm: "Rename",
 		run: func(name string) {
-			a.playlistDo("Could not rename the playlist", func(ctx context.Context, c *jellyfin.Client) error {
+			a.playlistChange("Could not rename the playlist", func(ctx context.Context, c *jellyfin.Client) error {
 				return c.RenamePlaylist(ctx, id, name)
+			}, func(ctx context.Context, sc *spotify.Client) error {
+				return sc.RenamePlaylist(ctx, id, name)
 			}, func() {
 				a.refreshPlaylists(nil)
 			})
@@ -291,12 +331,18 @@ func (a *App) renamePlaylist(pl *library.Playlist) {
 // deletePlaylist asks, and then removes a playlist. The songs stay.
 func (a *App) deletePlaylist(pl *library.Playlist) {
 	id, name := pl.ID, pl.Name
+	text := "The playlist is removed from the server, for every device. The songs in it stay in the library."
+	if a.isSpotify() {
+		text = "The playlist is removed from your Spotify library, on every device. The songs in it stay where they are."
+	}
 	a.ask(promptState{
-		title: "Delete “" + name + "”?", text: "The playlist is removed from the server, for every device. The songs in it stay in the library.",
+		title: "Delete “" + name + "”?", text: text,
 		confirm: "Delete", danger: true,
 		run: func(string) {
-			a.playlistDo("Could not delete the playlist", func(ctx context.Context, c *jellyfin.Client) error {
+			a.playlistChange("Could not delete the playlist", func(ctx context.Context, c *jellyfin.Client) error {
 				return c.DeletePlaylist(ctx, id)
+			}, func(ctx context.Context, sc *spotify.Client) error {
+				return sc.Remove(ctx, []string{spotify.PlaylistURI(id)})
 			}, func() {
 				a.toast("Deleted " + name)
 				if a.router.Path() == "/playlist/"+id {
@@ -315,12 +361,15 @@ func (a *App) removeFromPlaylist(pl *library.Playlist, s *library.Song, at int) 
 		return
 	}
 	id, entry, name, song, title := pl.ID, s.Entry, pl.Name, s.ID, s.Name
-	a.playlistDo("Could not take the song out of "+name, func(ctx context.Context, c *jellyfin.Client) error {
+	a.playlistChange("Could not take the song out of "+name, func(ctx context.Context, c *jellyfin.Client) error {
 		return c.RemoveFromPlaylist(ctx, id, []string{entry})
+	}, func(ctx context.Context, sc *spotify.Client) error {
+		uri, _ := parseSpotEntry(entry)
+		return sc.RemoveFromPlaylist(ctx, id, []string{uri}) // every time it is there
 	}, func() {
 		toasts = append(toasts, ui.Toast{
 			Title: "Removed “" + title + "” from " + name, Action: "Undo", Timeout: 8 * time.Second,
-			OnAction: func() { a.putBackInPlaylist(id, name, song, at) },
+			OnAction: func() { a.putBackInPlaylist(id, name, song, at, entry) },
 		})
 		a.refreshPlaylists(nil)
 	})
@@ -328,8 +377,8 @@ func (a *App) removeFromPlaylist(pl *library.Playlist, s *library.Song, at int) 
 
 // putBackInPlaylist adds a song taken out of a playlist again, and moves
 // it to where it was, as the server adds at the end.
-func (a *App) putBackInPlaylist(id, name, song string, at int) {
-	a.playlistDo("Could not put the song back in "+name, func(ctx context.Context, c *jellyfin.Client) error {
+func (a *App) putBackInPlaylist(id, name, song string, at int, entry string) {
+	a.playlistChange("Could not put the song back in "+name, func(ctx context.Context, c *jellyfin.Client) error {
 		if err := c.AddToPlaylist(ctx, id, []string{song}); err != nil {
 			return err
 		}
@@ -347,6 +396,13 @@ func (a *App) putBackInPlaylist(id, name, song string, at int) {
 			}
 		}
 		return nil
+	}, func(ctx context.Context, sc *spotify.Client) error {
+		// At its place, or at the end when it did not say one.
+		uri, place := parseSpotEntry(entry)
+		if place < 0 {
+			return sc.AddToPlaylist(ctx, id, []string{uri})
+		}
+		return sc.InsertInPlaylist(ctx, id, []string{uri}, place)
 	}, func() {
 		a.refreshPlaylists(nil)
 	})
@@ -358,8 +414,18 @@ func (a *App) moveInPlaylist(pl *library.Playlist, s *library.Song, to int) {
 		return
 	}
 	id, entry := pl.ID, s.Entry
-	a.playlistDo("Could not move the song", func(ctx context.Context, c *jellyfin.Client) error {
+	var entries []string
+	for _, o := range a.pages.fetched["playlist:"+id] {
+		entries = append(entries, o.Entry)
+	}
+	spot, ok := spotifyMoves(entries, []entryMove{{entry, to}})
+	a.playlistChange("Could not move the song", func(ctx context.Context, c *jellyfin.Client) error {
 		return c.MoveInPlaylist(ctx, id, entry, to)
+	}, func(ctx context.Context, sc *spotify.Client) error {
+		if !ok || len(spot) != 1 {
+			return errors.New("the playlist changed: open it again")
+		}
+		return sc.MovePlaylistItem(ctx, id, spot[0][0], spot[0][1])
 	}, func() {
 		a.refreshPlaylists(nil)
 	})
@@ -626,7 +692,7 @@ func (a *App) playlistMenu(m *ui.Menu, pl *library.Playlist) {
 // can be renamed, which the server refuses of another's, but not deleted,
 // which the server allows an administrator of anyone's.
 func (a *App) playlistEditMenu(m *ui.Menu, pl *library.Playlist) {
-	if pl.Others {
+	if pl.Others || pl.Followed {
 		return
 	}
 	if m.Item("Rename…").Chosen() {

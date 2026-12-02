@@ -173,15 +173,17 @@ func (a *App) playerMore(c *ui.Context, tight bool) {
 			m.Separator()
 		}
 		m.Submenu("Sleep Timer", a.sleepMenu)
-		if a.settings.Jam || a.jam.in() {
+		if (a.settings.Jam || a.jam.in()) && !a.isSpotify() {
 			if m.Item("Jam…").Chosen() {
 				a.openJam()
 			}
 		}
 		m.Submenu("Play On", a.deviceMenu)
-		m.Submenu("Spatial Audio", a.spatialMenu)
-		if m.Item("Vinyl").Checked(a.settings.Vinyl).Chosen() {
-			a.setVinyl(!a.settings.Vinyl)
+		if !a.isSpotify() { // Spotify makes the sound itself
+			m.Submenu("Spatial Audio", a.spatialMenu)
+			if m.Item("Vinyl").Checked(a.settings.Vinyl).Chosen() {
+				a.setVinyl(!a.settings.Vinyl)
+			}
 		}
 	})
 }
@@ -605,7 +607,7 @@ func (a *App) lyricLines(s *library.Song) (lines []jellyfin.LyricLine, known boo
 	}
 	cl := a.clientNow()
 	if !s.HasLyrics {
-		if a.settings.Lrclib && cl != nil && !ly.asked[s.ID] {
+		if a.settings.Lrclib && a.online() && !ly.asked[s.ID] {
 			ly.asked[s.ID] = true
 			a.fetchLyrics(s, nil)
 			return nil, false

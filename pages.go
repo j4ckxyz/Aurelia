@@ -148,9 +148,14 @@ func greeting() string {
 func (a *App) playedAlbums() (recent, most []*library.Album, last map[*library.Album]int64) {
 	last = map[*library.Album]int64{}
 	plays := map[*library.Album]int{}
-	for i := range a.lib.Songs {
-		s := &a.lib.Songs[i]
-		if s.Plays == 0 && s.LastPlayed == 0 {
+	for i := range len(a.lib.Songs) + len(a.lib.MoreSongs) {
+		var s *library.Song
+		if i < len(a.lib.Songs) {
+			s = &a.lib.Songs[i]
+		} else {
+			s = a.lib.Song(a.lib.MoreSongs[i-len(a.lib.Songs)].ID)
+		}
+		if s == nil || s.Plays == 0 && s.LastPlayed == 0 {
 			continue
 		}
 		al := a.lib.Album(s.AlbumID)
@@ -394,6 +399,10 @@ func (a *App) songsPage(c *ui.Context) {
 // fetchAlbumSongs asks the server for the songs of an album the library
 // does not hold yet, as during its first reading.
 func (a *App) fetchAlbumSongs(id string, then func([]*library.Song)) {
+	if a.isSpotify() {
+		a.spotifyAlbumSongs(id, then)
+		return
+	}
 	a.fetch("album:"+id, func(ctx context.Context) ([]*library.Song, error) {
 		items, err := a.clientNow().AlbumSongs(ctx, id)
 		if err != nil {
@@ -422,7 +431,7 @@ func (a *App) fetch(key string, get func(ctx context.Context) ([]*library.Song, 
 		}
 		return
 	}
-	if pg.fetching[key] || a.clientNow() == nil {
+	if pg.fetching[key] || !a.online() {
 		return
 	}
 	pg.fetching[key] = true
@@ -464,6 +473,8 @@ type hero struct {
 	// menuHas tells that menu has the favorite and the download already,
 	// as an album's: a narrow page's "…" does not add them again.
 	menuHas bool
+	// noDownload hides the download, where songs cannot be kept.
+	noDownload bool
 }
 
 // heroRowMin is the least width of the hero's row of buttons with all of
@@ -518,7 +529,7 @@ func (a *App) hero(c *ui.Context, h hero) {
 						a.setFavorite(h.favoriteID, h.favorite, !*h.favorite)
 					}
 				}
-				if h.download != nil {
+				if h.download != nil && !h.noDownload {
 					a.downloadButton(c, h)
 				}
 				if h.menu != nil {
@@ -646,6 +657,17 @@ func (a *App) metaLink(c *ui.Context, label, path string) {
 func (a *App) albumPage(c *ui.Context, r *ui.Route) {
 	id := r.Param("id")
 	al := a.lib.Album(id)
+	if al == nil && a.isSpotify() {
+		// One the library does not know, as a link of a song: read whole.
+		r.Title("Album")
+		a.fetchAlbumSongs(id, nil)
+		if err := a.pages.fetchErr["album:"+id]; err != "" {
+			a.emptyState(c, "circle-alert", "Could not read this album", err)
+		} else {
+			a.emptyState(c, "disc-3", "Reading the album…", "")
+		}
+		return
+	}
 	if al == nil {
 		r.Title("Album")
 		a.loadingOr(c, "disc-3", "Album not found", "It may have been removed from the library.")
@@ -653,9 +675,11 @@ func (a *App) albumPage(c *ui.Context, r *ui.Route) {
 	}
 	r.Title(al.Name)
 	songs := a.lib.AlbumSongs(id)
-	if len(songs) == 0 {
+	if len(songs) == 0 || al.Partial {
 		a.fetchAlbumSongs(id, nil)
-		songs = a.pages.fetched["album:"+id]
+		if got, ok := a.pages.fetched["album:"+id]; ok || len(songs) == 0 {
+			songs = got
+		}
 	}
 	rows := a.rows(c, "/album/"+id, fmt.Sprint(len(songs), a.pages.fetchErr["album:"+id]), func(add func(func(c *ui.Context))) {
 		artistID := a.artistOf(al.ArtistIDs)
@@ -692,8 +716,9 @@ func (a *App) albumPage(c *ui.Context, r *ui.Route) {
 						a.downloads.removeAlbum(al)
 					}
 				},
-				menu:    func(m *ui.Menu) { a.albumMenu(m, al) },
-				menuHas: true,
+				menu:       func(m *ui.Menu) { a.albumMenu(m, al) },
+				menuHas:    true,
+				noDownload: a.isSpotify(),
 			})
 		})
 		switch {
@@ -771,6 +796,12 @@ func yearOr(al *library.Album) string {
 func (a *App) artistPage(c *ui.Context, r *ui.Route) {
 	id := r.Param("id")
 	ar := a.lib.Artist(id)
+	if ar == nil && a.isSpotify() {
+		r.Title("Artist")
+		a.spotifyArtist(id)
+		a.emptyState(c, "mic-vocal", "Reading the artist…", "")
+		return
+	}
 	if ar == nil {
 		r.Title("Artist")
 		a.loadingOr(c, "mic-vocal", "Artist not found", "They may have been removed from the library.")
@@ -885,6 +916,10 @@ func (a *App) detail(id string) string {
 		d = &detail{}
 		a.details[id] = d
 	}
+	if a.isSpotify() {
+		a.spotifyArtist(id) // their albums, as Spotify has them
+		return ""
+	}
 	if !d.asked && a.clientNow() != nil {
 		d.asked = true
 		cl := a.clientNow()
@@ -921,6 +956,10 @@ func plain(s string) string {
 // fetchPlaylist asks the server for the songs of a playlist, in its
 // order, unless it told already.
 func (a *App) fetchPlaylist(id string, then func([]*library.Song)) {
+	if a.isSpotify() {
+		a.spotifyPlaylistSongs(id, then)
+		return
+	}
 	a.fetch("playlist:"+id, func(ctx context.Context) ([]*library.Song, error) {
 		items, err := a.clientNow().PlaylistItems(ctx, id)
 		if err != nil {
@@ -1004,6 +1043,10 @@ func (a *App) playlistPage(c *ui.Context, r *ui.Route) {
 		return
 	}
 	r.Title(pl.Name)
+	if pl.Followed {
+		a.followedPlaylistPage(c, pl)
+		return
+	}
 	key := "playlist:" + id
 	a.fetchPlaylist(id, nil)
 	fetched, done := a.pages.fetched[key]
@@ -1041,6 +1084,7 @@ func (a *App) playlistPage(c *ui.Context, r *ui.Route) {
 			if len(songs) > 0 {
 				h.play = func() { a.player.play(songs, 0) }
 				h.shuffle = func() { a.player.playShuffled(songs) }
+				h.noDownload = a.isSpotify()
 				h.download = func() (int, float64) { return a.downloads.group(songs) }
 				h.setDownload = func(on bool) {
 					if on {
@@ -1074,11 +1118,11 @@ func (a *App) playlistPage(c *ui.Context, r *ui.Route) {
 			for i, s := range songs {
 				add(func(c *ui.Context) {
 					row := songRow{song: s, showAlbum: true, play: func() { a.player.play(songs, i) }, list: songs, at: i}
-					if !pl.Others && fromServer {
+					if !pl.Others && !pl.Followed && fromServer {
 						// The songs drag to another place.
 						row.move = func(from []int, to int) { a.movePlaylistSongs(pl, fetched, from, to) }
 					}
-					if !pl.Others && fetched[i].Entry != "" {
+					if !pl.Others && !pl.Followed && fetched[i].Entry != "" {
 						entry := fetched[i]
 						row.extra = func(m *ui.Menu) {
 							if i > 0 && m.Item("Move Up").Chosen() {

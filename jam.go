@@ -21,6 +21,7 @@ import (
 	"aurelia/internal/jam"
 	"aurelia/internal/jellyfin"
 	"aurelia/internal/library"
+	"aurelia/internal/spotify"
 )
 
 // A Jam (in beta, when the settings turn it on) is listening together
@@ -1442,6 +1443,9 @@ func (a *App) imageURL(id, tag string, px int) string {
 	}
 	if u := a.jamImageURL(id, tag, px); u != "" {
 		return u
+	}
+	if a.spotNow() != nil {
+		return spotify.ImageURL(tag, px)
 	}
 	if a.client == nil {
 		return ""

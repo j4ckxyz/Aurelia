@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -30,6 +32,7 @@ const (
 // route.
 func (a *App) frame(c *ui.Context) {
 	a.images.tick()
+	a.spotty.services = c.Services()
 	if a.editing != nil && !strings.HasPrefix(a.router.Path(), "/theme/") {
 		a.editing = nil // left without saving
 	}
@@ -389,7 +392,13 @@ func (a *App) pixels(dip float32) int {
 	return 1024
 }
 
+// imageKey names a picture at a size, as the name of its file. A tag
+// that cannot be part of one, as Spotify's addresses, goes by a hash.
 func imageKey(id, tag string, px int) string {
+	if len(tag) > 48 || strings.ContainsAny(tag, "/:|=?&\\") {
+		sum := sha256.Sum256([]byte(tag))
+		tag = hex.EncodeToString(sum[:12])
+	}
 	return fmt.Sprintf("%s-%s-%d", id, tag, px)
 }
 
@@ -455,7 +464,9 @@ func (a *App) sidebar(c *ui.Context) {
 			a.navItem(c, "library", "Browse", "/genres", "/genre/")
 			a.navItem(c, "heart", "Favorites", "/favorites", "")
 			a.navItem(c, "list-music", "Playlists", "/playlists", "/playlist/")
-			a.navItem(c, "circle-arrow-down", "Downloads", "/downloads", "")
+			if !a.isSpotify() {
+				a.navItem(c, "circle-arrow-down", "Downloads", "/downloads", "")
+			}
 		})
 		ui.Scroll(c).Grow(1).MinHeight(0).Padding(4, 10, 10).Gap(1).Children(func() {
 			head := func(title string) {
@@ -709,6 +720,16 @@ func (a *App) artistOf(ids ...[]string) string {
 			}
 		}
 	}
+	// Spotify has a page for every artist, which it is asked for.
+	if a.isSpotify() {
+		for _, list := range ids {
+			for _, id := range list {
+				if id != "" {
+					return id
+				}
+			}
+		}
+	}
 	return ""
 }
 
@@ -751,7 +772,7 @@ func (a *App) songMenu(m *ui.Menu, s *library.Song) {
 	if m.Item("Share as a Picture…").Chosen() {
 		a.shareSong(s)
 	}
-	if m.Item("Start Radio").Chosen() {
+	if !a.isSpotify() && m.Item("Start Radio").Chosen() {
 		a.startRadio("Songs", s.ID, s.Name, s)
 	}
 	if m.Item("Song Info…").Chosen() {
@@ -764,7 +785,9 @@ func (a *App) songMenu(m *ui.Menu, s *library.Song) {
 	if m.Item(label).Chosen() {
 		a.setFavorite(s.ID, &s.Favorite, !s.Favorite)
 	}
-	if st, _ := a.downloads.state(s.ID); st == dlNone {
+	if a.isSpotify() {
+		// Spotify's songs are not kept anywhere but in its app.
+	} else if st, _ := a.downloads.state(s.ID); st == dlNone {
 		if m.Item("Download").Chosen() {
 			a.downloads.add(s)
 		}
@@ -776,11 +799,22 @@ func (a *App) songMenu(m *ui.Menu, s *library.Song) {
 // albumMenu is the menu of an album.
 func (a *App) albumMenu(m *ui.Menu, al *library.Album) {
 	songs := a.lib.AlbumSongs(al.ID)
-	if m.Item("Play").Disabled(len(songs) == 0).Chosen() {
-		a.player.play(songs, 0)
-	}
-	if m.Item("Shuffle").Disabled(len(songs) == 0).Chosen() {
-		a.player.playShuffled(songs)
+	if al.Partial {
+		// Its songs are read as it plays.
+		if m.Item("Play").Chosen() {
+			a.playAlbum(al, false)
+		}
+		if m.Item("Shuffle").Chosen() {
+			a.playAlbum(al, true)
+		}
+		songs = nil
+	} else {
+		if m.Item("Play").Disabled(len(songs) == 0).Chosen() {
+			a.player.play(songs, 0)
+		}
+		if m.Item("Shuffle").Disabled(len(songs) == 0).Chosen() {
+			a.player.playShuffled(songs)
+		}
 	}
 	if m.Item("Play Next").Disabled(len(songs) == 0).Chosen() {
 		a.player.playNext(songs)
@@ -795,7 +829,7 @@ func (a *App) albumMenu(m *ui.Menu, al *library.Album) {
 	if id := a.artistOf(al.ArtistIDs); id != "" && m.Item("Go to Artist").Chosen() {
 		a.goTo("/artist/" + id)
 	}
-	if m.Item("Start Radio").Chosen() {
+	if !a.isSpotify() && m.Item("Start Radio").Chosen() {
 		a.startRadio("Albums", al.ID, al.Name, nil)
 	}
 	a.pinMenu(m, "album", al.ID, al.Name)
@@ -810,7 +844,9 @@ func (a *App) albumMenu(m *ui.Menu, al *library.Album) {
 	if m.Item(label).Chosen() {
 		a.setFavorite(al.ID, &al.Favorite, !al.Favorite)
 	}
-	if st, _ := a.downloads.group(songs); st == dlNone {
+	if a.isSpotify() {
+		// Spotify's songs are not kept anywhere but in its app.
+	} else if st, _ := a.downloads.group(songs); st == dlNone {
 		if m.Item("Download").Disabled(len(songs) == 0).Chosen() {
 			a.downloads.addAlbum(al, songs)
 		}

@@ -13,6 +13,7 @@ import (
 	"aurelia/internal/audio"
 	"aurelia/internal/jellyfin"
 	"aurelia/internal/library"
+	"aurelia/internal/spotify"
 )
 
 // Aurelia and the other apps of Jellyfin control one another through the
@@ -50,6 +51,8 @@ type far struct {
 	quiet time.Time
 	// The volume to send, when the slider rests.
 	volumeTimer *time.Timer
+	// spot marks a device of Spotify Connect (spotify.go).
+	spot bool
 }
 
 // window is the songs of the queue a device is given, and told about:
@@ -144,6 +147,10 @@ func (a *App) playOn(dev jellyfin.Device) {
 // place in it.
 func (p *player) farPlay(at time.Duration) {
 	f := p.far
+	if f.isSpotify() {
+		p.spotifyPlay(at)
+		return
+	}
 	ids, start := p.window()
 	if f == nil || len(ids) == 0 {
 		return
@@ -161,8 +168,8 @@ func (p *player) farPlay(at time.Duration) {
 func (a *App) playHere(resume bool) {
 	p := a.player
 	f := p.far
-	if f == nil {
-		return
+	if f == nil || f.spot {
+		return // Spotify plays on its own devices only
 	}
 	st := p.state()
 	playing := p.playing() && f.dev.Playing != nil
@@ -199,6 +206,10 @@ func (a *App) playHere(resume bool) {
 // pollFar asks the server what the device plays, unless it is being
 // asked.
 func (a *App) pollFar() {
+	if a.isSpotify() {
+		a.pollSpotify()
+		return
+	}
 	p := a.player
 	f := p.far
 	c := a.clientNow()
@@ -348,6 +359,13 @@ func (a *App) farVolume(v float64) {
 				return
 			}
 			f.volumeTimer = nil
+			if f.spot {
+				v := f.volume
+				a.spotifySend("set the volume", func(ctx context.Context, sc *spotify.Client, dev string) error {
+					return sc.SetVolume(ctx, dev, v)
+				})
+				return
+			}
 			level := strconv.Itoa(f.volume)
 			a.send("set the volume", func(ctx context.Context, c *jellyfin.Client) error {
 				return c.Command(ctx, f.dev.ID, "SetVolume", map[string]string{"Volume": level})
@@ -359,6 +377,10 @@ func (a *App) farVolume(v float64) {
 // playstate sends the device a command of playing.
 func (a *App) playstate(command string, at time.Duration) {
 	f := a.player.far
+	if f.isSpotify() {
+		a.spotifyPlaystate(command, at)
+		return
+	}
 	what := map[string]string{"Pause": "pause", "Unpause": "play", "NextTrack": "skip", "PreviousTrack": "go back", "Seek": "seek"}[command]
 	a.send(what, func(ctx context.Context, c *jellyfin.Client) error {
 		return c.Playstate(ctx, f.dev.ID, command, at)
@@ -369,6 +391,10 @@ var repeatModes = []string{repeatOff: "RepeatNone", repeatAll: "RepeatAll", repe
 
 // deviceMenu chooses where the music plays, in the player bar's "…".
 func (a *App) deviceMenu(m *ui.Menu) {
+	if a.isSpotify() {
+		a.spotifyDeviceMenu(m)
+		return
+	}
 	if a.jam.in() {
 		m.Item("This Computer").Checked(true)
 		m.Item("Another device can play once the Jam is over").Disabled(true)
@@ -407,6 +433,9 @@ func (a *App) farStrip(c *ui.Context) {
 	ui.Row(c).Height(farStripH).Shrink(0).Padding(0, 16).Gap(8).Justify(ui.Center).Background(p.accent).Children(func() {
 		ui.Icon(c, icon("monitor-speaker")).Size(14, 14).TextColor(p.onAcc)
 		ui.Text(c, "Playing on "+f.dev.Title()).FontSize(12).FontWeight(600).TextColor(p.onAcc).SingleLine()
+		if f.spot {
+			return // Spotify plays on its own devices only
+		}
 		b := ui.ButtonBase(c).Height(20).Padding(0, 9).Radius(10).Margin(0, 0, 0, 6).Background(p.onAcc.Alpha(0.16)).Cursor(ui.CursorPointer).Label("Play here")
 		if b.Hovered() {
 			b.Background(p.onAcc.Alpha(0.28))
