@@ -329,8 +329,12 @@ func (d *downloads) start(id string) {
 	if app.player.cache != nil {
 		cached = app.player.cache.Path(id + "-" + quality.Key())
 	}
+	key := ""
+	if ac := app.accountFor(id); ac != nil {
+		key = ac.key
+	}
 	f, err := d.store.Open(id, func(ctx context.Context) (*http.Request, error) {
-		c := app.clientNow()
+		c := app.clientOfKey(key)
 		if c == nil {
 			return nil, jellyfin.ErrUnauthorized
 		}

@@ -415,6 +415,31 @@ been run with the real account, so nothing moves to Done until it has.
 - [ ] Tried with a real Premium account, in the app. *(the API calls
       underneath were, on 2026-12-02: see above)*
 
+### More than one account, asked for on 2026-12-02
+
+Several Jellyfin accounts, of one server or many, and Spotify, shown as
+one library. Written and tested against fake servers (two accounts of
+Jellyfin and Spotify at once, the hand-over of a mixed queue, settings
+of 0.10 moving in); not yet tried with real accounts side by side.
+
+- [x] Settings ▸ Accounts: each account with its mark, user, server and
+      how its library is; Add Account through the sign-in page; Sign out
+      of one, asked first.
+- [x] One library: each account's read and kept on its own and merged;
+      an item records which accounts have it, and is asked of them.
+      Users of one server share its items, so they show once; Jellyfin
+      and Spotify copies of a song both show.
+- [x] Marks of the service on songs, albums, artists and playlists, with
+      Jellyfin and Spotify both signed in to.
+- [x] A menu of the accounts on Albums, Artists, Songs and Favorites.
+- [x] Hearts, playlists, pictures, lyrics, streams, downloads and the
+      server's play reports go to the song's account.
+- [x] Mixed queues: Spotify plays its run of songs, Aurelia the rest.
+- [ ] Tried with two real servers and Spotify together.
+- [ ] Jams with songs of a second server: they play through the host,
+      but their pictures and lyrics are not passed on.
+- [ ] Orders of other devices are heard from the first server only.
+
 ### YouTube Music, looked into on 2026-12-02
 
 Asked: how feasible it would be, through a third-party API such as

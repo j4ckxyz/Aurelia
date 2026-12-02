@@ -281,10 +281,11 @@ func (a *App) movePlaylistSongs(pl *library.Playlist, list []*library.Song, from
 	}
 	ch.pivot = first
 	a.chosen = ch
-	cl, sc := a.clientNow(), a.spotNow()
-	if cl == nil && sc == nil {
+	ac := a.accountFor(pl.ID)
+	if ac == nil {
 		return
 	}
+	cl, sc := ac.jf, ac.sp
 	var spot [][2]int
 	if sc != nil {
 		var ok bool

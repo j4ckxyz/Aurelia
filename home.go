@@ -109,9 +109,9 @@ func (a *App) homePage(c *ui.Context) {
 				favorites = append(favorites, &a.lib.Albums[i])
 			}
 		}
-		if !a.isSpotify() { // on Spotify every album saved is one
-			albums("Favorite albums", favorites, nil)
-		}
+		// On Spotify every album saved is one: the shelf is of servers'.
+		favorites = slices.DeleteFunc(favorites, func(al *library.Album) bool { return a.spotifyItem(al.ID) })
+		albums("Favorite albums", favorites, nil)
 		// A different handful each time the library is read.
 		if n := len(a.lib.Albums); n > cols {
 			rng := mrand.New(mrand.NewPCG(uint64(a.libGen), uint64(n)))

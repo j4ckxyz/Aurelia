@@ -38,7 +38,7 @@ func TestScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := testApp(t)
-	a.settings.Session.UserName, a.settings.Session.ServerName, a.settings.Session.Server = "Robin", "Home", "https://jellyfin.example.com"
+	a.primary().UserName, a.primary().ServerName, a.primary().Server = "Robin", "Home", "https://jellyfin.example.com"
 	a.setLibrary(demoLibrary())
 	art := map[string]*ui.Bitmap{}
 	a.pictures = func(id string) *ui.Bitmap {

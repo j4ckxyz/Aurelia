@@ -34,6 +34,9 @@ type Album struct {
 	// Partial marks an album of which only some songs are known, as one a
 	// liked song of Spotify is from: its page asks for the rest.
 	Partial bool `json:"partial,omitempty"`
+	// Owners are the accounts of a merged library that have the album,
+	// and Liked those of them it is a favorite of.
+	Owners, Liked Owners `json:"-"`
 
 	nameKey, extraKey string
 	// SortKey and ArtistKey order albums by name and by artist.
@@ -47,6 +50,9 @@ type Artist struct {
 	ImageTag    string `json:"image,omitempty"`
 	BackdropTag string `json:"backdrop,omitempty"`
 	Favorite    bool   `json:"favorite,omitempty"`
+	// Owners are the accounts of a merged library that have the artist,
+	// and Liked those of them it is a favorite of.
+	Owners, Liked Owners `json:"-"`
 
 	nameKey, SortKey string
 }
@@ -77,6 +83,9 @@ type Song struct {
 	// Entry is the song's place in the playlist it was read from, which
 	// the server asks for to take it out; "" outside a playlist.
 	Entry string `json:"-"`
+	// Owners are the accounts of a merged library that have the song,
+	// and Liked those of them it is a favorite of.
+	Owners, Liked Owners `json:"-"`
 
 	nameKey, extraKey string
 	// SortKey, ArtistKey and AlbumKey order songs by title, artist and
@@ -108,6 +117,8 @@ type Playlist struct {
 	// change, and with songs the service may not tell.
 	Followed  bool   `json:"followed,omitempty"`
 	OwnerName string `json:"owner,omitempty"`
+	// Owners are the accounts of a merged library that have the playlist.
+	Owners Owners `json:"-"`
 
 	nameKey string
 }
@@ -296,6 +307,34 @@ func (l *Library) SetPlaylists(list []Playlist) {
 	for i := range l.Playlists {
 		l.playlists[l.Playlists[i].ID] = &l.Playlists[i]
 	}
+}
+
+// SetPlaylistsOf puts in the playlists of the accounts o of a merged
+// library, read again, in place of those they had. One of other accounts
+// too stays theirs.
+func (l *Library) SetPlaylistsOf(o Owners, list []Playlist) {
+	out := make([]Playlist, 0, len(l.Playlists)+len(list))
+	at := map[string]int{}
+	for _, pl := range l.Playlists {
+		pl.Owners &^= o
+		if pl.Owners != 0 {
+			at[pl.ID] = len(out)
+			out = append(out, pl)
+		}
+	}
+	for _, pl := range list {
+		if i, ok := at[pl.ID]; ok {
+			out[i].Owners |= o
+			if !pl.Others && !pl.Unsure {
+				out[i].Others, out[i].Unsure = false, false
+			}
+			continue
+		}
+		pl.Owners = o
+		at[pl.ID] = len(out)
+		out = append(out, pl)
+	}
+	l.SetPlaylists(out)
 }
 
 // AlbumSongs returns an album's songs, in its order.

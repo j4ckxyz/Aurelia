@@ -17,9 +17,12 @@ type tile struct {
 	glyph      string
 	title, sub string
 	round      bool // the picture is a disc, as an artist's
-	play       func()
-	open       func()
-	menu       func(m *ui.Menu)
+	// owners are the accounts of what it shows, whose services are marked
+	// beside its line.
+	owners library.Owners
+	play   func()
+	open   func()
+	menu   func(m *ui.Menu)
 }
 
 func (a *App) tile(c *ui.Context, t tile) {
@@ -60,10 +63,17 @@ func (a *App) tile(c *ui.Context, t tile) {
 			title.TextAlign(ui.Center)
 		}
 		if t.sub != "" {
-			sub := ui.Text(c, t.sub).FontSize(12).TextColor(p.muted).SingleLine().Margin(2, 0, 2)
+			line := ui.Row(c).Gap(5).Margin(2, 0, 2).AlignItems(ui.Center)
 			if t.round {
-				sub.TextAlign(ui.Center)
+				line.Justify(ui.Center)
 			}
+			line.Children(func() {
+				a.sourceMark(c, t.owners, t.id, 11)
+				sub := ui.Text(c, t.sub).FontSize(12).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+				if t.round {
+					sub.TextAlign(ui.Center)
+				}
+			})
 		}
 	})
 	if t.menu != nil {
@@ -85,7 +95,7 @@ func (a *App) albumTile(c *ui.Context, al *library.Album, sub string) {
 		sub = al.Artist
 	}
 	a.tile(c, tile{
-		key: al.ID, id: al.ID, tag: al.ImageTag, glyph: "disc-3", title: al.Name, sub: sub,
+		key: al.ID, id: al.ID, tag: al.ImageTag, glyph: "disc-3", title: al.Name, sub: sub, owners: al.Owners,
 		play: func() { a.playAlbum(al, false) },
 		open: func() { a.goTo("/album/" + al.ID) },
 		menu: func(m *ui.Menu) { a.albumMenu(m, al) },
@@ -94,7 +104,7 @@ func (a *App) albumTile(c *ui.Context, al *library.Album, sub string) {
 
 func (a *App) artistTile(c *ui.Context, ar *library.Artist) {
 	a.tile(c, tile{
-		key: ar.ID, id: ar.ID, tag: ar.ImageTag, glyph: "mic-vocal", title: ar.Name, round: true,
+		key: ar.ID, id: ar.ID, tag: ar.ImageTag, glyph: "mic-vocal", title: ar.Name, round: true, owners: ar.Owners,
 		sub:  count(len(a.lib.ArtistAlbums(ar.ID)), "album", "albums"),
 		play: func() { a.player.play(a.artistSongs(ar.ID), 0) },
 		open: func() { a.goTo("/artist/" + ar.ID) },
@@ -104,7 +114,7 @@ func (a *App) artistTile(c *ui.Context, ar *library.Artist) {
 
 func (a *App) playlistTile(c *ui.Context, pl *library.Playlist) {
 	a.tile(c, tile{
-		key: pl.ID, id: pl.ID, tag: pl.ImageTag, glyph: "list-music", title: pl.Name,
+		key: pl.ID, id: pl.ID, tag: pl.ImageTag, glyph: "list-music", title: pl.Name, owners: pl.Owners,
 		sub:  count(pl.Songs, "song", "songs"),
 		play: func() { a.playPlaylist(pl, playNow) },
 		open: func() { a.goTo("/playlist/" + pl.ID) },
@@ -221,8 +231,8 @@ func (a *App) songRow(c *ui.Context, r songRow) ui.Element {
 	switch {
 	case current:
 		titleColor = p.accent
-	case a.offline && !a.downloads.done[s.ID]:
-		titleColor = p.faint // not here, and the server is away
+	case (a.offline || a.songOffline(s)) && !a.downloads.done[s.ID]:
+		titleColor = p.faint // not here, and its server is away
 	}
 	play := false
 	row.Children(func() {
@@ -262,8 +272,14 @@ func (a *App) songRow(c *ui.Context, r songRow) ui.Element {
 		})
 		ui.Column(c).Grow(3).Basis(0).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, s.Name).TextColor(titleColor).FontWeight(500).SingleLine()
-			if !r.hideArtist && s.Artist != "" {
-				ui.Text(c, s.Artist).FontSize(12).TextColor(p.muted).SingleLine()
+			artist := !r.hideArtist && s.Artist != ""
+			if artist || a.mixedServices() {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					a.sourceMark(c, s.Owners, s.ID, 11)
+					if artist {
+						ui.Text(c, s.Artist).FontSize(12).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+					}
+				})
 			}
 		})
 		if r.showAlbum {

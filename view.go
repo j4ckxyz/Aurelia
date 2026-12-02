@@ -73,6 +73,11 @@ func (a *App) view(c *ui.Context) {
 		a.toastLayer(c, 16)
 		return
 	}
+	if a.login.adding {
+		a.loginPage(c)
+		a.toastLayer(c, 16)
+		return
+	}
 	if !a.signedIn() {
 		if a.jam.guest != nil {
 			a.jamOnlyView(c)
@@ -464,7 +469,7 @@ func (a *App) sidebar(c *ui.Context) {
 			a.navItem(c, "library", "Browse", "/genres", "/genre/")
 			a.navItem(c, "heart", "Favorites", "/favorites", "")
 			a.navItem(c, "list-music", "Playlists", "/playlists", "/playlist/")
-			if !a.isSpotify() {
+			if a.hasJellyfin() {
 				a.navItem(c, "circle-arrow-down", "Downloads", "/downloads", "")
 			}
 		})
@@ -721,10 +726,10 @@ func (a *App) artistOf(ids ...[]string) string {
 		}
 	}
 	// Spotify has a page for every artist, which it is asked for.
-	if a.isSpotify() {
+	if a.hasSpotify() {
 		for _, list := range ids {
 			for _, id := range list {
-				if id != "" {
+				if id != "" && a.spotifyItem(id) {
 					return id
 				}
 			}
@@ -772,7 +777,7 @@ func (a *App) songMenu(m *ui.Menu, s *library.Song) {
 	if m.Item("Share as a Picture…").Chosen() {
 		a.shareSong(s)
 	}
-	if !a.isSpotify() && m.Item("Start Radio").Chosen() {
+	if !a.spotifySong(s) && m.Item("Start Radio").Chosen() {
 		a.startRadio("Songs", s.ID, s.Name, s)
 	}
 	if m.Item("Song Info…").Chosen() {
@@ -785,7 +790,7 @@ func (a *App) songMenu(m *ui.Menu, s *library.Song) {
 	if m.Item(label).Chosen() {
 		a.setFavorite(s.ID, &s.Favorite, !s.Favorite)
 	}
-	if a.isSpotify() {
+	if a.spotifySong(s) {
 		// Spotify's songs are not kept anywhere but in its app.
 	} else if st, _ := a.downloads.state(s.ID); st == dlNone {
 		if m.Item("Download").Chosen() {
@@ -829,7 +834,7 @@ func (a *App) albumMenu(m *ui.Menu, al *library.Album) {
 	if id := a.artistOf(al.ArtistIDs); id != "" && m.Item("Go to Artist").Chosen() {
 		a.goTo("/artist/" + id)
 	}
-	if !a.isSpotify() && m.Item("Start Radio").Chosen() {
+	if !a.spotifyItem(al.ID) && m.Item("Start Radio").Chosen() {
 		a.startRadio("Albums", al.ID, al.Name, nil)
 	}
 	a.pinMenu(m, "album", al.ID, al.Name)
@@ -844,7 +849,7 @@ func (a *App) albumMenu(m *ui.Menu, al *library.Album) {
 	if m.Item(label).Chosen() {
 		a.setFavorite(al.ID, &al.Favorite, !al.Favorite)
 	}
-	if a.isSpotify() {
+	if a.spotifyItem(al.ID) {
 		// Spotify's songs are not kept anywhere but in its app.
 	} else if st, _ := a.downloads.group(songs); st == dlNone {
 		if m.Item("Download").Disabled(len(songs) == 0).Chosen() {

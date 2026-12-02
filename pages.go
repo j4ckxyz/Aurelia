@@ -18,6 +18,10 @@ import (
 type pageStates struct {
 	albums, added sorted[*library.Album]
 	artistList    sorted[*library.Artist]
+	// Those of the account the pages show (App.source).
+	srcAlbums     sorted[*library.Album]
+	srcArtists    sorted[*library.Artist]
+	srcSongs      sorted[*library.Song]
 	playlists     sorted[*library.Playlist]
 	playlistNotes map[string]string // of those shown that share a name
 	topArtists    sorted[*library.Artist]
@@ -237,7 +241,7 @@ func (a *App) albumsPage(c *ui.Context) {
 	if slices.Contains(albumSorts, asked) {
 		order = asked
 	}
-	albums := a.albumsBy(order)
+	albums := ofSource(a, &a.pages.srcAlbums, a.albumsBy(order), func(al *library.Album) (library.Owners, string) { return al.Owners, al.ID })
 	cols := a.columns(c)
 	sub := func(al *library.Album) string {
 		if order == "Year" && al.Year > 0 {
@@ -251,6 +255,7 @@ func (a *App) albumsPage(c *ui.Context) {
 		defer a.cursor.in(nil, 0)
 		if i == 0 {
 			a.pageTitle(c, "Albums", count(len(albums), "album", "albums"), func() {
+				a.sourceSelect(c)
 				if a.sortSelect(c, "album-sort", &order, albumSorts) {
 					// Choosing an order here makes it the user's.
 					a.settings.AlbumSort = order
@@ -284,14 +289,14 @@ func (a *App) artistsPage(c *ui.Context) {
 		slices.SortStableFunc(list, func(x, y *library.Artist) int { return cmp.Compare(x.SortKey, y.SortKey) })
 		s.key, s.list = key, list
 	}
-	artists := s.list
+	artists := ofSource(a, &a.pages.srcArtists, s.list, func(ar *library.Artist) (library.Owners, string) { return ar.Owners, ar.ID })
 	cols := a.columns(c)
 	n := 1 + (len(artists)+cols-1)/cols
 	ui.List(c.Key("artists"), &a.pages.artistsList, n, func(i int) {
 		a.cursor.in(&a.pages.artistsList, i)
 		defer a.cursor.in(nil, 0)
 		if i == 0 {
-			a.pageTitle(c, "Artists", count(len(artists), "artist", "artists"), nil)
+			a.pageTitle(c, "Artists", count(len(artists), "artist", "artists"), func() { a.sourceSelect(c) })
 			return
 		}
 		start := (i - 1) * cols
@@ -374,13 +379,14 @@ func (a *App) songsPage(c *ui.Context) {
 	if !slices.Contains(songSorts, a.settings.SongSort) {
 		a.settings.SongSort = songSorts[0]
 	}
-	songs := a.songsBy(a.settings.SongSort)
+	songs := ofSource(a, &a.pages.srcSongs, a.songsBy(a.settings.SongSort), songOwners)
 	ui.List(c.Key("songs"), &a.pages.songList, 2+len(songs), func(i int) {
 		a.cursor.in(&a.pages.songList, i)
 		defer a.cursor.in(nil, 0)
 		switch i {
 		case 0:
 			a.pageTitle(c, "Songs", count(len(songs), "song", "songs"), func() {
+				a.sourceSelect(c)
 				if a.pillButton(c, "shuffle", "Shuffle", false).Clicked() {
 					a.player.playShuffled(songs)
 				}
@@ -399,12 +405,17 @@ func (a *App) songsPage(c *ui.Context) {
 // fetchAlbumSongs asks the server for the songs of an album the library
 // does not hold yet, as during its first reading.
 func (a *App) fetchAlbumSongs(id string, then func([]*library.Song)) {
-	if a.isSpotify() {
+	ac := a.accountFor(id)
+	if ac == nil {
+		return
+	}
+	if ac.sp != nil {
 		a.spotifyAlbumSongs(id, then)
 		return
 	}
+	cl, own := ac.jf, library.Of(ac.slot)
 	a.fetch("album:"+id, func(ctx context.Context) ([]*library.Song, error) {
-		items, err := a.clientNow().AlbumSongs(ctx, id)
+		items, err := cl.AlbumSongs(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -412,6 +423,7 @@ func (a *App) fetchAlbumSongs(id string, then func([]*library.Song)) {
 		for i := range items {
 			s := library.SongOf(&items[i])
 			library.PrepareSong(&s)
+			s.Owners = own
 			songs[i] = &s
 		}
 		return songs, nil
@@ -657,7 +669,7 @@ func (a *App) metaLink(c *ui.Context, label, path string) {
 func (a *App) albumPage(c *ui.Context, r *ui.Route) {
 	id := r.Param("id")
 	al := a.lib.Album(id)
-	if al == nil && a.isSpotify() {
+	if al == nil && a.spotifyItem(id) {
 		// One the library does not know, as a link of a song: read whole.
 		r.Title("Album")
 		a.fetchAlbumSongs(id, nil)
@@ -718,7 +730,7 @@ func (a *App) albumPage(c *ui.Context, r *ui.Route) {
 				},
 				menu:       func(m *ui.Menu) { a.albumMenu(m, al) },
 				menuHas:    true,
-				noDownload: a.isSpotify(),
+				noDownload: a.spotifyItem(al.ID),
 			})
 		})
 		switch {
@@ -796,7 +808,7 @@ func yearOr(al *library.Album) string {
 func (a *App) artistPage(c *ui.Context, r *ui.Route) {
 	id := r.Param("id")
 	ar := a.lib.Artist(id)
-	if ar == nil && a.isSpotify() {
+	if ar == nil && a.spotifyItem(id) {
 		r.Title("Artist")
 		a.spotifyArtist(id)
 		a.emptyState(c, "mic-vocal", "Reading the artist…", "")
@@ -884,7 +896,7 @@ func (a *App) similarArtists(id string) []*library.Artist {
 		d = &detail{}
 		a.details[id] = d
 	}
-	if cl := a.clientNow(); cl != nil && !d.askedSimilar {
+	if cl := a.clientFor(id); cl != nil && !d.askedSimilar {
 		d.askedSimilar = true
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -916,13 +928,12 @@ func (a *App) detail(id string) string {
 		d = &detail{}
 		a.details[id] = d
 	}
-	if a.isSpotify() {
+	if a.spotifyItem(id) {
 		a.spotifyArtist(id) // their albums, as Spotify has them
 		return ""
 	}
-	if !d.asked && a.clientNow() != nil {
+	if cl := a.clientFor(id); !d.asked && cl != nil {
 		d.asked = true
-		cl := a.clientNow()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -956,12 +967,17 @@ func plain(s string) string {
 // fetchPlaylist asks the server for the songs of a playlist, in its
 // order, unless it told already.
 func (a *App) fetchPlaylist(id string, then func([]*library.Song)) {
-	if a.isSpotify() {
+	ac := a.accountFor(id)
+	if ac == nil {
+		return
+	}
+	if ac.sp != nil {
 		a.spotifyPlaylistSongs(id, then)
 		return
 	}
+	cl, own := ac.jf, library.Of(ac.slot)
 	a.fetch("playlist:"+id, func(ctx context.Context) ([]*library.Song, error) {
-		items, err := a.clientNow().PlaylistItems(ctx, id)
+		items, err := cl.PlaylistItems(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -973,6 +989,7 @@ func (a *App) fetchPlaylist(id string, then func([]*library.Song)) {
 			s := library.SongOf(&items[i])
 			s.Entry = items[i].PlaylistItemID
 			library.PrepareSong(&s)
+			s.Owners = own
 			songs = append(songs, &s)
 		}
 		return songs, nil
@@ -1084,7 +1101,7 @@ func (a *App) playlistPage(c *ui.Context, r *ui.Route) {
 			if len(songs) > 0 {
 				h.play = func() { a.player.play(songs, 0) }
 				h.shuffle = func() { a.player.playShuffled(songs) }
-				h.noDownload = a.isSpotify()
+				h.noDownload = a.spotifyItem(pl.ID)
 				h.download = func() (int, float64) { return a.downloads.group(songs) }
 				h.setDownload = func(on bool) {
 					if on {
@@ -1157,19 +1174,19 @@ func (a *App) favoritesPage(c *ui.Context) {
 	if !slices.Contains(favoriteSorts, a.settings.FavoriteSort) {
 		a.settings.FavoriteSort = favoriteSorts[0]
 	}
-	rows := a.rows(c, "/favorites", a.settings.FavoriteSort, func(add func(func(c *ui.Context))) {
+	rows := a.rows(c, "/favorites", a.settings.FavoriteSort+a.sourceKey(), func(add func(func(c *ui.Context))) {
 		for i := range a.lib.Artists {
-			if a.lib.Artists[i].Favorite {
-				artists = append(artists, &a.lib.Artists[i])
+			if ar := &a.lib.Artists[i]; ar.Favorite && a.fromSource(ar.Owners, ar.ID) {
+				artists = append(artists, ar)
 			}
 		}
 		for i := range a.lib.Albums {
-			if a.lib.Albums[i].Favorite {
-				albums = append(albums, &a.lib.Albums[i])
+			if al := &a.lib.Albums[i]; al.Favorite && a.fromSource(al.Owners, al.ID) {
+				albums = append(albums, al)
 			}
 		}
 		for _, s := range a.songsBy("Title") {
-			if s.Favorite {
+			if s.Favorite && a.fromSource(s.Owners, s.ID) {
 				songs = append(songs, s)
 			}
 		}
@@ -1180,6 +1197,7 @@ func (a *App) favoritesPage(c *ui.Context) {
 		cols := a.columns(c)
 		add(func(c *ui.Context) {
 			a.pageTitle(c, "Favorites", "", func() {
+				a.sourceSelect(c)
 				if len(songs) > 0 && a.pillButton(c, "play-fill", "Play", true).Clicked() {
 					a.player.play(songs, 0)
 				}

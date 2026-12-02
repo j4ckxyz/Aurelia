@@ -51,8 +51,33 @@ type far struct {
 	quiet time.Time
 	// The volume to send, when the slider rests.
 	volumeTimer *time.Timer
-	// spot marks a device of Spotify Connect (spotify.go).
-	spot bool
+	// spot marks a device of Spotify Connect (spotify.go), and hand one
+	// that plays a run of Spotify's songs of a queue that has others too:
+	// the queue stays Aurelia's, which takes over again where the run
+	// ends.
+	spot, hand bool
+	// last is the last song of the run Spotify was given, after which
+	// Aurelia goes on.
+	last *library.Song
+	// client is of the server the device is of.
+	client *jellyfin.Client
+}
+
+// deviceClient is the client of the server whose devices can play the
+// song playing: its own, or the first one's.
+func (a *App) deviceClient() *jellyfin.Client {
+	if c := a.songClient(a.player.current()); c != nil {
+		return c
+	}
+	return a.clientNow()
+}
+
+// farClient is the client of the server of the device that plays.
+func (a *App) farClient() *jellyfin.Client {
+	if f := a.player.far; f != nil && f.client != nil {
+		return f.client
+	}
+	return a.clientNow()
 }
 
 // window is the songs of the queue a device is given, and told about:
@@ -62,18 +87,26 @@ func (p *player) window() (ids []string, index int) {
 	if p.index < 0 {
 		return nil, 0
 	}
+	// Of the songs of the server of the song playing: a device of one
+	// server knows no others'.
+	own := p.app.songAccount(p.current())
 	from, to := max(0, p.index-20), min(len(p.queue), p.index+200)
-	for _, s := range p.queue[from:to] {
-		ids = append(ids, s.ID)
+	for i, s := range p.queue[from:to] {
+		if from+i == p.index {
+			index = len(ids)
+		}
+		if from+i == p.index || p.app.songAccount(s) == own {
+			ids = append(ids, s.ID)
+		}
 	}
-	return ids, p.index - from
+	return ids, index
 }
 
 // refreshDevices asks the server which devices there are, unless it
 // just did.
 func (a *App) refreshDevices() {
 	r := &a.remote
-	c := a.clientNow()
+	c := a.deviceClient()
 	if c == nil || r.fetching || time.Since(r.fetchedAt) < 2*time.Second {
 		return
 	}
@@ -94,7 +127,7 @@ func (a *App) refreshDevices() {
 // send passes a device an order, off the interface's goroutine, and
 // asks the server what came of it.
 func (a *App) send(what string, fn func(ctx context.Context, c *jellyfin.Client) error) {
-	c := a.clientNow()
+	c := a.farClient()
 	f := a.player.far
 	if c == nil || f == nil {
 		return
@@ -131,7 +164,7 @@ func (a *App) playOn(dev jellyfin.Device) {
 		p.engine.Stop()
 	}
 	p.track, p.next, p.nextIndex = nil, nil, -1
-	p.far = &far{dev: dev, position: st.Position, at: time.Now(), volume: -1}
+	p.far = &far{dev: dev, position: st.Position, at: time.Now(), volume: -1, client: a.deviceClient()}
 	p.cold = false
 	switch {
 	case playing:
@@ -176,7 +209,7 @@ func (a *App) playHere(resume bool) {
 	if f.volumeTimer != nil {
 		f.volumeTimer.Stop()
 	}
-	if c := a.clientNow(); c != nil && f.dev.Playing != nil {
+	if c := a.farClient(); c != nil && f.dev.Playing != nil {
 		id := f.dev.ID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -206,13 +239,13 @@ func (a *App) playHere(resume bool) {
 // pollFar asks the server what the device plays, unless it is being
 // asked.
 func (a *App) pollFar() {
-	if a.isSpotify() {
+	if a.player.far.isSpotify() {
 		a.pollSpotify()
 		return
 	}
 	p := a.player
 	f := p.far
-	c := a.clientNow()
+	c := a.farClient()
 	if f == nil || c == nil || f.polling {
 		return
 	}
@@ -391,7 +424,8 @@ var repeatModes = []string{repeatOff: "RepeatNone", repeatAll: "RepeatAll", repe
 
 // deviceMenu chooses where the music plays, in the player bar's "…".
 func (a *App) deviceMenu(m *ui.Menu) {
-	if a.isSpotify() {
+	// The devices that can play the song: Spotify's for Spotify's.
+	if cur := a.player.current(); a.isSpotify() || a.player.far.isSpotify() || cur != nil && a.spotifySong(cur) {
 		a.spotifyDeviceMenu(m)
 		return
 	}

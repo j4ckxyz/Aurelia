@@ -156,8 +156,8 @@ func TestShuffledQueueComesBack(t *testing.T) {
 
 	b := newApp(a.dirs, true)
 	t.Cleanup(b.queueWrites.Wait)
-	b.settings.Session, b.settings.Shuffle = a.settings.Session, true
-	b.setClient(a.clientNow())
+	b.settings.Shuffle = true
+	useAccount(b, Account{Jellyfin: a.primary()})
 	b.setLibrary(library.Build(a.lib.Data))
 	p := b.player
 	if got := queueIDs(p); got != shuffled || p.index != 1 || p.added != 1 {
@@ -173,15 +173,14 @@ func TestShuffledQueueComesBack(t *testing.T) {
 // app of the next run.
 func writeQueue(t *testing.T, a *App, q savedQueue, lib library.Data) *App {
 	t.Helper()
-	q.Server = a.settings.Session.ServerID + "/" + a.settings.Session.UserID
+	q.Server = a.primary().ServerID + "/" + a.primary().UserID
 	b, _ := json.Marshal(q)
 	if err := os.WriteFile(a.dirs.queueFile(), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	next := newApp(a.dirs, true)
 	t.Cleanup(next.queueWrites.Wait)
-	next.settings.Session = a.settings.Session
-	next.setClient(a.clientNow())
+	useAccount(next, Account{Jellyfin: a.primary()})
 	next.setLibrary(library.Build(lib))
 	return next
 }

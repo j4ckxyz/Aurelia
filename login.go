@@ -24,6 +24,9 @@ type loginForm struct {
 	spotify  bool
 	clientID string
 	step     int
+	// adding is set while the page adds an account to those signed in
+	// to, opened from the settings.
+	adding bool
 }
 
 // loginPage asks for a server and who to sign in as.
@@ -42,9 +45,14 @@ func (a *App) loginPage(c *ui.Context) {
 					ui.Icon(c, icon("logo")).Size(38, 38).TextColor(p.onAcc)
 				})
 				ui.Text(c, "Aurelia").FontSize(26).FontWeight(800).Margin(10, 0, 0)
-				if f.spotify {
+				switch {
+				case f.adding && f.spotify:
+					ui.Text(c, "Add your Spotify account (beta)").TextColor(p.muted)
+				case f.adding:
+					ui.Text(c, "Add an account of a Jellyfin server").TextColor(p.muted)
+				case f.spotify:
 					ui.Text(c, "Sign in to Spotify (beta)").TextColor(p.muted)
-				} else {
+				default:
 					ui.Text(c, "Sign in to your Jellyfin server").TextColor(p.muted)
 				}
 			})
@@ -118,8 +126,12 @@ func (a *App) loginPage(c *ui.Context) {
 					f.proxyShown = true
 				}
 				// Someone without a server listens in another's Jam.
-				if a.textButton(c, "Join a friend's Jam (beta)").Clicked() {
+				if !f.adding && a.textButton(c, "Join a friend's Jam (beta)").Clicked() {
 					a.openJam()
+				}
+				if f.adding && a.textButton(c, "Cancel").Clicked() {
+					a.cancelSpotifySignIn()
+					*f = loginForm{}
 				}
 			})
 		}
@@ -166,6 +178,9 @@ func (a *App) serviceChoice(c *ui.Context) {
 			})
 			if b.Clicked() && !on {
 				f.spotify, f.err = choice.spotify, ""
+				if f.adding && f.spotify && a.hasSpotify() {
+					f.err = "Aurelia is signed in to Spotify already. To use another Spotify account, sign out of " + a.spotifySession().UserName + " in Settings first."
+				}
 			}
 		}
 	})

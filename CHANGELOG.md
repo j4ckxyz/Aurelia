@@ -1,5 +1,25 @@
 # Changes
 
+## 0.11.0
+
+- More than one account: Settings ▸ Accounts adds Jellyfin servers,
+  other users of one server, and Spotify, and signs out of each. Your
+  account of 0.10 moves in by itself.
+- Their music shows as one library: Home's "Jump back in" and "Recently
+  played" in the order you played things, across every account; one
+  search; one Favorites; and a menu on Albums, Artists, Songs and
+  Favorites to show one account's music alone.
+- With Jellyfin and Spotify both, songs, albums, artists and playlists
+  carry a small mark of their service (Simple Icons' marks, CC0). A
+  song on both shows twice, once with each. Users of one server share
+  its files: their songs show once, a favorite of either.
+- Hearts, playlist changes, pictures, lyrics and plays reported go to
+  the account of the song. A song goes in playlists of its own service.
+- Queues can mix Jellyfin and Spotify songs: Aurelia hands over to
+  Spotify for a run of its songs and takes back over after it. A Jam is
+  of the first server and leaves Spotify's songs out.
+- A server that does not answer dims its own songs only.
+
 ## 0.10.1
 
 - Jams from anywhere, out of the box: a Jam you host is reached through

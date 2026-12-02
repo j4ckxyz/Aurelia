@@ -26,13 +26,17 @@ func trackURIs(songs []*library.Song) []string {
 
 // refreshSpotifyPlaylists reads the user's playlists from Spotify again,
 // and shows them.
-func (a *App) refreshSpotifyPlaylists(sc *spotify.Client, then func()) {
+func (a *App) refreshSpotifyPlaylists(ac *account, then func()) {
+	sc := ac.sp
 	me := sc.Session().UserID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		lists, err := sc.Playlists(ctx)
 		a.update(func() {
+			if then != nil {
+				defer then()
+			}
 			if err != nil {
 				a.toastError("Could not read the playlists", err)
 				return
@@ -44,16 +48,7 @@ func (a *App) refreshSpotifyPlaylists(sc *spotify.Client, then func()) {
 					Followed: p.Owner.ID != me && !p.Collaborative,
 				})
 			}
-			a.lib.SetPlaylists(list)
-			a.libGen++
-			for k := range a.pages.fetched {
-				if strings.HasPrefix(k, "playlist:") {
-					delete(a.pages.fetched, k)
-				}
-			}
-			if then != nil {
-				then()
-			}
+			a.setPlaylists(ac, list)
 		})
 	}()
 }
@@ -96,7 +91,7 @@ func (a *App) followedPlaylistPage(c *ui.Context, pl *library.Playlist) {
 // library.
 func (a *App) unfollowPlaylist(pl *library.Playlist) {
 	id, name := pl.ID, pl.Name
-	a.playlistChange("Could not remove "+name, nil, func(ctx context.Context, sc *spotify.Client) error {
+	a.playlistChange(a.accountFor(id), "Could not remove "+name, nil, func(ctx context.Context, sc *spotify.Client) error {
 		return sc.Remove(ctx, []string{spotify.PlaylistURI(id)})
 	}, func() {
 		a.toast("Removed " + name + " from your library")

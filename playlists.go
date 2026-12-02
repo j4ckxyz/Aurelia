@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,16 +96,14 @@ func (a *App) ownPlaylists() []*library.Playlist {
 	return own
 }
 
-// playlistDo runs a change of the server in the background, and then, on
-// the interface's goroutine, what follows it.
-func (a *App) playlistDo(what string, call func(ctx context.Context, c *jellyfin.Client) error, then func()) {
-	a.playlistChange(what, call, nil, then)
-}
-
-// playlistChange is playlistDo for a server or for Spotify: the call of
-// the one signed in to is made.
-func (a *App) playlistChange(what string, call func(ctx context.Context, c *jellyfin.Client) error, spot func(ctx context.Context, sc *spotify.Client) error, then func()) {
-	cl, sc := a.clientNow(), a.spotNow()
+// playlistChange runs a change of playlists in the background, on a
+// server or on Spotify, as the account ac is, and then, on the
+// interface's goroutine, what follows it.
+func (a *App) playlistChange(ac *account, what string, call func(ctx context.Context, c *jellyfin.Client) error, spot func(ctx context.Context, sc *spotify.Client) error, then func()) {
+	if ac == nil {
+		return
+	}
+	cl, sc := ac.jf, ac.sp
 	if sc != nil && spot == nil || sc == nil && (cl == nil || call == nil) {
 		return
 	}
@@ -129,24 +128,54 @@ func (a *App) playlistChange(what string, call func(ctx context.Context, c *jell
 	}()
 }
 
-// refreshPlaylists reads the user's playlists again, and shows them.
-func (a *App) refreshPlaylists(then func()) { a.readPlaylists("", then) }
+// refreshPlaylists reads the playlists of every account again, and shows
+// them; then follows once all have answered.
+func (a *App) refreshPlaylists(then func()) {
+	list := a.accounts()
+	left := len(list)
+	for _, ac := range list {
+		a.readPlaylists(ac, "", func() {
+			if left--; left == 0 && then != nil {
+				then()
+			}
+		})
+	}
+}
 
-// readPlaylists reads the user's playlists again, and shows them. made is
-// one the user just made here, which is theirs without asking.
-func (a *App) readPlaylists(made string, then func()) {
-	if sc := a.spotNow(); sc != nil {
-		a.refreshSpotifyPlaylists(sc, then)
+// setPlaylists shows the playlists of an account, read again.
+func (a *App) setPlaylists(ac *account, list []library.Playlist) {
+	if a.accountOf(ac.key) != ac {
+		return // signed out meanwhile
+	}
+	if ac.lib != nil && ac.lib != a.lib {
+		ac.lib.SetPlaylists(slices.Clone(list))
+	}
+	a.lib.SetPlaylistsOf(library.Of(ac.slot), list)
+	a.libGen++
+	// What was kept of playlists read before is out of date.
+	for k := range a.pages.fetched {
+		if strings.HasPrefix(k, "playlist:") {
+			delete(a.pages.fetched, k)
+		}
+	}
+}
+
+// readPlaylists reads an account's playlists again, and shows them. made
+// is one the user just made here, which is theirs without asking. then
+// follows, whether they were read or not.
+func (a *App) readPlaylists(ac *account, made string, then func()) {
+	if ac.sp != nil {
+		a.refreshSpotifyPlaylists(ac, then)
 		return
 	}
-	cl := a.clientNow()
-	if cl == nil {
-		return
-	}
+	cl := ac.jf
 	// Whose a playlist is does not change: what was found stays, and the
 	// server is asked of new playlists, and of those it did not tell of.
 	known := map[string]library.Owner{}
 	for i := range a.lib.Playlists {
+		if o := a.lib.Playlists[i].Owners; o != 0 && !o.Has(ac.slot) {
+			continue // another account's
+		}
 		if o := a.lib.Playlists[i].Owner(); o != library.OwnerUnknown {
 			known[a.lib.Playlists[i].ID] = o
 		}
@@ -170,6 +199,9 @@ func (a *App) readPlaylists(made string, then func()) {
 			}
 		}
 		a.update(func() {
+			if then != nil {
+				defer then()
+			}
 			if err != nil {
 				a.toastError("Could not read the playlists", err)
 				return
@@ -178,17 +210,7 @@ func (a *App) readPlaylists(made string, then func()) {
 			for i := range items {
 				list = append(list, library.PlaylistOf(&items[i], known[items[i].ID]))
 			}
-			a.lib.SetPlaylists(list)
-			a.libGen++
-			// What was kept of playlists read before is out of date.
-			for k := range a.pages.fetched {
-				if strings.HasPrefix(k, "playlist:") {
-					delete(a.pages.fetched, k)
-				}
-			}
-			if then != nil {
-				then()
-			}
+			a.setPlaylists(ac, list)
 		})
 	}()
 }
@@ -205,10 +227,12 @@ func songIDs(songs []*library.Song) []string {
 // user is asked when they are all there are, and otherwise they are left
 // out.
 func (a *App) addToPlaylist(pl *library.Playlist, songs []*library.Song) {
-	cl, sc := a.clientNow(), a.spotNow()
-	if len(songs) == 0 || cl == nil && sc == nil {
+	ac := a.accountFor(pl.ID)
+	songs = a.ownSongs(ac, songs)
+	if len(songs) == 0 {
 		return
 	}
+	cl, sc := ac.jf, ac.sp
 	id := pl.ID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -276,7 +300,7 @@ func splitAdded(songs []*library.Song, in map[string]bool) (fresh, already []*li
 // many were left out, being in it already, for the toast to tell.
 func (a *App) addSongsToPlaylist(pl *library.Playlist, songs []*library.Song, skipped int) {
 	id, name, n := pl.ID, pl.Name, len(songs)
-	a.playlistChange("Could not add to "+name, func(ctx context.Context, c *jellyfin.Client) error {
+	a.playlistChange(a.accountFor(id), "Could not add to "+name, func(ctx context.Context, c *jellyfin.Client) error {
 		return c.AddToPlaylist(ctx, id, songIDs(songs))
 	}, func(ctx context.Context, sc *spotify.Client) error {
 		return sc.AddToPlaylist(ctx, id, trackURIs(songs))
@@ -286,18 +310,28 @@ func (a *App) addSongsToPlaylist(pl *library.Playlist, songs []*library.Song, sk
 			msg += ", leaving out " + count(skipped, "song", "songs") + " in it already"
 		}
 		a.toast(msg)
-		a.refreshPlaylists(nil)
+		a.readPlaylists(a.accountFor(id), "", nil)
 	})
 }
 
 // newPlaylist asks for a name, and makes a playlist of songs, which may be
 // none.
+//
+// The playlist is made on the service of the first song, and holds the
+// songs of it; with no songs, on the first account.
 func (a *App) newPlaylist(songs []*library.Song, suggest string) {
+	var ac *account
+	if len(songs) > 0 {
+		ac = a.songAccount(songs[0])
+	} else if list := a.accounts(); len(list) > 0 {
+		ac = list[0]
+	}
+	songs = a.ownSongs(ac, songs)
 	a.ask(promptState{
 		title: "New playlist", field: true, value: suggest, confirm: "Create",
 		run: func(name string) {
 			var made string
-			a.playlistChange("Could not make the playlist", func(ctx context.Context, c *jellyfin.Client) (err error) {
+			a.playlistChange(ac, "Could not make the playlist", func(ctx context.Context, c *jellyfin.Client) (err error) {
 				made, err = c.CreatePlaylist(ctx, name, songIDs(songs))
 				return err
 			}, func(ctx context.Context, sc *spotify.Client) error {
@@ -305,7 +339,9 @@ func (a *App) newPlaylist(songs []*library.Song, suggest string) {
 				return err
 			}, func() {
 				a.toast("Made the playlist " + name)
-				a.readPlaylists(made, nil)
+				if a.accountOf(ac.key) == ac {
+					a.readPlaylists(ac, made, nil)
+				}
 			})
 		},
 	})
@@ -317,7 +353,7 @@ func (a *App) renamePlaylist(pl *library.Playlist) {
 	a.ask(promptState{
 		title: "Rename the playlist", field: true, value: pl.Name, confirm: "Rename",
 		run: func(name string) {
-			a.playlistChange("Could not rename the playlist", func(ctx context.Context, c *jellyfin.Client) error {
+			a.playlistChange(a.accountFor(id), "Could not rename the playlist", func(ctx context.Context, c *jellyfin.Client) error {
 				return c.RenamePlaylist(ctx, id, name)
 			}, func(ctx context.Context, sc *spotify.Client) error {
 				return sc.RenamePlaylist(ctx, id, name)
@@ -332,14 +368,14 @@ func (a *App) renamePlaylist(pl *library.Playlist) {
 func (a *App) deletePlaylist(pl *library.Playlist) {
 	id, name := pl.ID, pl.Name
 	text := "The playlist is removed from the server, for every device. The songs in it stay in the library."
-	if a.isSpotify() {
+	if a.spotifyItem(id) {
 		text = "The playlist is removed from your Spotify library, on every device. The songs in it stay where they are."
 	}
 	a.ask(promptState{
 		title: "Delete “" + name + "”?", text: text,
 		confirm: "Delete", danger: true,
 		run: func(string) {
-			a.playlistChange("Could not delete the playlist", func(ctx context.Context, c *jellyfin.Client) error {
+			a.playlistChange(a.accountFor(id), "Could not delete the playlist", func(ctx context.Context, c *jellyfin.Client) error {
 				return c.DeletePlaylist(ctx, id)
 			}, func(ctx context.Context, sc *spotify.Client) error {
 				return sc.Remove(ctx, []string{spotify.PlaylistURI(id)})
@@ -361,7 +397,7 @@ func (a *App) removeFromPlaylist(pl *library.Playlist, s *library.Song, at int) 
 		return
 	}
 	id, entry, name, song, title := pl.ID, s.Entry, pl.Name, s.ID, s.Name
-	a.playlistChange("Could not take the song out of "+name, func(ctx context.Context, c *jellyfin.Client) error {
+	a.playlistChange(a.accountFor(id), "Could not take the song out of "+name, func(ctx context.Context, c *jellyfin.Client) error {
 		return c.RemoveFromPlaylist(ctx, id, []string{entry})
 	}, func(ctx context.Context, sc *spotify.Client) error {
 		uri, _ := parseSpotEntry(entry)
@@ -378,7 +414,7 @@ func (a *App) removeFromPlaylist(pl *library.Playlist, s *library.Song, at int) 
 // putBackInPlaylist adds a song taken out of a playlist again, and moves
 // it to where it was, as the server adds at the end.
 func (a *App) putBackInPlaylist(id, name, song string, at int, entry string) {
-	a.playlistChange("Could not put the song back in "+name, func(ctx context.Context, c *jellyfin.Client) error {
+	a.playlistChange(a.accountFor(id), "Could not put the song back in "+name, func(ctx context.Context, c *jellyfin.Client) error {
 		if err := c.AddToPlaylist(ctx, id, []string{song}); err != nil {
 			return err
 		}
@@ -419,7 +455,7 @@ func (a *App) moveInPlaylist(pl *library.Playlist, s *library.Song, to int) {
 		entries = append(entries, o.Entry)
 	}
 	spot, ok := spotifyMoves(entries, []entryMove{{entry, to}})
-	a.playlistChange("Could not move the song", func(ctx context.Context, c *jellyfin.Client) error {
+	a.playlistChange(a.accountFor(id), "Could not move the song", func(ctx context.Context, c *jellyfin.Client) error {
 		return c.MoveInPlaylist(ctx, id, entry, to)
 	}, func(ctx context.Context, sc *spotify.Client) error {
 		if !ok || len(spot) != 1 {
@@ -460,7 +496,7 @@ func (a *App) addToPlaylistMenu(m *ui.Menu, songs []*library.Song, suggest strin
 		if sm.Item("New Playlist…").Chosen() {
 			a.newPlaylist(songs, suggest)
 		}
-		own := a.addablePlaylists(except)
+		own := a.addablePlaylists(except, songs)
 		if len(own) > menuPlaylists && sm.Item("Find a Playlist…").Chosen() {
 			a.picker = pickerState{open: true, songs: songs, suggest: suggest, except: except}
 		}
@@ -484,12 +520,31 @@ func (a *App) addToPlaylistMenu(m *ui.Menu, songs []*library.Song, suggest strin
 }
 
 // addablePlaylists are the playlists songs can be added to: the user's
-// own, but for the one they are of.
-func (a *App) addablePlaylists(except string) []*library.Playlist {
+// own, of an account the songs are of, but for the one they are of.
+func (a *App) addablePlaylists(except string, songs []*library.Song) []*library.Playlist {
 	var out []*library.Playlist
 	for _, pl := range a.ownPlaylists() {
-		if pl.ID != except {
+		if pl.ID != except && (!a.mixed() || len(a.ownSongs(a.accountFor(pl.ID), songs)) > 0) {
 			out = append(out, pl)
+		}
+	}
+	return out
+}
+
+// ownSongs returns those of songs that an account has, and can put in its
+// playlists: a server's songs go in its own playlists only, Spotify's in
+// Spotify's.
+func (a *App) ownSongs(ac *account, songs []*library.Song) []*library.Song {
+	if ac == nil {
+		return nil
+	}
+	if !a.mixed() {
+		return songs
+	}
+	var out []*library.Song
+	for _, s := range songs {
+		if s.Owners.Has(ac.slot) || s.Owners == 0 && a.songAccount(s) == ac {
+			out = append(out, s)
 		}
 	}
 	return out
@@ -517,7 +572,7 @@ func (a *App) pickerDialog(c *ui.Context) {
 		ui.Column(c).Gap(12).Padding(22).Width(420).Children(func() {
 			ui.Text(c, "Add to Playlist").FontSize(18).FontWeight(700)
 			in := ui.TextInput(c.Key("picker"), &pk.filter).Label("Find a playlist").Placeholder("Find a playlist").Height(36).AutoFocus()
-			own := a.addablePlaylists(pk.except)
+			own := a.addablePlaylists(pk.except, pk.songs)
 			found, notes := filterPlaylists(own, pk.filter), playlistNotes(own)
 			var chosen *library.Playlist
 			if in.Submitted() && len(found) > 0 {
@@ -674,7 +729,11 @@ func (a *App) librarySongs(fetched []*library.Song) []*library.Song {
 // that shares its name with another says how they differ.
 func (a *App) sidebarPlaylist(c *ui.Context, pl *library.Playlist) ui.Element {
 	path := "/playlist/" + pl.ID
-	return a.navItemNoted(c, path, "", pl.Name, a.pages.playlistNotes[pl.ID], path, "").
+	glyph := ""
+	if ac := a.accountFor(pl.ID); ac != nil && a.mixedServices() {
+		glyph = ac.brand() // which service's it is
+	}
+	return a.navItemNoted(c, path, glyph, pl.Name, a.pages.playlistNotes[pl.ID], path, "").
 		ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, pl) })
 }
 

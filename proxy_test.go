@@ -337,7 +337,7 @@ func TestSignInThroughAProxy(t *testing.T) {
 	}
 	a.signIn()
 	wait(t, a, "the sign-in through the HTTP proxy", func() bool { return !f.busy })
-	if !a.signedIn() || a.settings.Session.UserName != "ada" || a.settings.Proxy != httpAddr {
+	if !a.signedIn() || a.primary().UserName != "ada" || a.settings.Proxy != httpAddr {
 		t.Fatalf("through the HTTP proxy: signed in %v, %q; the proxy kept is %q", a.signedIn(), f.err, a.settings.Proxy)
 	}
 	if asked := httpAsked(); len(asked) < 2 || !strings.Contains(asked[0], blocked) {

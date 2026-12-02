@@ -173,13 +173,13 @@ func (a *App) playerMore(c *ui.Context, tight bool) {
 			m.Separator()
 		}
 		m.Submenu("Sleep Timer", a.sleepMenu)
-		if (a.settings.Jam || a.jam.in()) && !a.isSpotify() {
+		if (a.settings.Jam || a.jam.in()) && a.hasJellyfin() {
 			if m.Item("Jam…").Chosen() {
 				a.openJam()
 			}
 		}
 		m.Submenu("Play On", a.deviceMenu)
-		if !a.isSpotify() { // Spotify makes the sound itself
+		if a.hasJellyfin() { // Spotify makes the sound itself
 			m.Submenu("Spatial Audio", a.spatialMenu)
 			if m.Item("Vinyl").Checked(a.settings.Vinyl).Chosen() {
 				a.setVinyl(!a.settings.Vinyl)
@@ -605,7 +605,7 @@ func (a *App) lyricLines(s *library.Song) (lines []jellyfin.LyricLine, known boo
 		}
 		return nil, false
 	}
-	cl := a.clientNow()
+	cl := a.songClient(s)
 	if !s.HasLyrics {
 		if a.settings.Lrclib && a.online() && !ly.asked[s.ID] {
 			ly.asked[s.ID] = true

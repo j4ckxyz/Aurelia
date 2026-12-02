@@ -271,7 +271,7 @@ func (a *App) applyProxy() {
 // it, and tells how that went.
 func (a *App) testConnection() {
 	cn := &a.connection
-	sess := a.settings.Session
+	sess := a.primary()
 	if cn.testing || sess == nil {
 		return
 	}
@@ -344,7 +344,7 @@ func (a *App) connectionCard(c *ui.Context) {
 		case cn.status != "":
 			note("circle-alert", p.warning, cn.status)
 		}
-		if s := a.settings.Session; s != nil && a.settings.Proxy != "" {
+		if s := a.primary(); s != nil && a.settings.Proxy != "" {
 			if risk := proxyRisk(s.Server); risk != "" {
 				note("circle-alert", p.warning, risk)
 			} else {
