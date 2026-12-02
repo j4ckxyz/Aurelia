@@ -8,8 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The icons are Lucide's (assets/icons/LICENSE); the logo is Aurelia's
-// own.
+// The icons are Lucide's (assets/icons/LICENSE), but for brand-jellyfin
+// and brand-spotify, the marks of the services, which are Simple Icons'
+// (CC0, simpleicons.org); the logo is Aurelia's own.
 //
 //go:embed assets/icons/*.svg assets/icons/color/*.svg assets/logo.svg
 var iconFiles embed.FS

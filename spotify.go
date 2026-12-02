@@ -60,27 +60,15 @@ type spotSearch struct {
 	err     string
 }
 
-// spotNow returns Spotify's client, nil when not signed in to Spotify,
-// from any goroutine.
-func (a *App) spotNow() *spotify.Client {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.spot
-}
-
-func (a *App) setSpot(c *spotify.Client) {
-	a.mu.Lock()
-	a.spot = c
-	a.mu.Unlock()
-}
-
 // keepSpotify keeps a session whose tokens were renewed: the refresh
 // token Spotify gave before is no longer good.
 func (a *App) keepSpotify(s spotify.Session) {
 	a.update(func() {
-		if cur := a.settings.Spotify; cur != nil && cur.UserID == s.UserID {
-			*cur = s
-			a.saveSettings()
+		for _, ac := range a.settings.Accounts {
+			if cur := ac.Spotify; cur != nil && cur.UserID == s.UserID {
+				*cur = s
+				a.saveSettings()
+			}
 		}
 	})
 }
@@ -122,13 +110,7 @@ func (a *App) signInSpotify() {
 				}
 				return
 			}
-			a.settings.Spotify = sess
-			a.saveSettings()
-			a.setSpot(spotify.New(*sess, a.keepSpotify))
-			a.router = ui.NewRouter("/home")
-			a.router.Transition = ui.TransitionNone
-			a.openLibrary()
-			a.spotifyStart()
+			a.signedInTo(Account{Spotify: sess})
 		})
 	}()
 }
@@ -152,15 +134,80 @@ func (a *App) spotifyStart() {
 // what plays on a device the user turned to meanwhile.
 func (a *App) spotifyTick() {
 	every := 10 * time.Second
-	if f := a.player.far; f != nil {
+	p := a.player
+	if f := p.far; f != nil {
 		every = 6 * time.Second
-		if !a.player.paused {
+		if !p.paused {
 			every = 2 * time.Second
+		}
+		if f.hand && !p.paused && !p.finished {
+			// The last of a run of Spotify's: what follows plays here as
+			// it ends, with no wait for Spotify to tell it ended.
+			st := p.state()
+			if p.current() == f.last && st.Duration > 0 && st.Position >= st.Duration-300*time.Millisecond {
+				a.runEnded()
+				return
+			}
 		}
 	}
 	if time.Since(a.spotty.polledAt) >= every {
 		a.pollSpotify()
 	}
+}
+
+// runEnded goes on from a run of Spotify's songs, which ended, to what
+// follows it in the queue: a song that plays here. With nothing after
+// it, the queue has ended.
+func (a *App) runEnded() {
+	p := a.player
+	f := p.far
+	if !f.isSpotify() || !f.hand {
+		return
+	}
+	if cur := p.current(); cur != nil {
+		cur.Plays++
+		cur.LastPlayed = time.Now().Unix()
+		a.favGen++
+	}
+	next := p.following()
+	if next >= 0 && !a.spotifySong(p.queue[next]) {
+		p.failures = 0
+		p.playIndex(next) // and Spotify is paused
+		return
+	}
+	if next >= 0 {
+		// Repeated, onto Spotify's again.
+		p.playIndex(next)
+		return
+	}
+	a.handBack()
+	p.finished, p.paused = true, true
+}
+
+// handBack takes back from Spotify the queue it played a run of, and
+// pauses it: what follows plays here.
+func (a *App) handBack() {
+	p := a.player
+	f := p.far
+	if !f.isSpotify() {
+		return
+	}
+	if sc := a.spotNow(); sc != nil && f.dev.Playing != nil && !p.paused {
+		// Of a run ended here a moment early: what Spotify says of a
+		// pause it had no need of matters to nobody.
+		dev := f.dev.ID
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			sc.Pause(ctx, dev)
+		}()
+	}
+	if f.volumeTimer != nil {
+		f.volumeTimer.Stop()
+	}
+	p.far = nil
+	a.spotty.trackID = ""
+	p.applyVolume()
 }
 
 // spotifyFavorite saves to or takes from the user's library: a song to
@@ -515,9 +562,11 @@ func (a *App) pollSpotify() {
 			}
 			switch {
 			case errors.Is(err, spotify.ErrUnauthorized):
-				a.signOut()
-				a.login.spotify = true
-				a.login.err = "Spotify no longer accepts this sign-in. Sign in again."
+				for _, ac := range a.accounts() {
+					if ac.sp == sc {
+						a.signedOut(ac)
+					}
+				}
 			case err != nil:
 				return // the next time may answer
 			default:
@@ -533,6 +582,11 @@ func (a *App) mirrorSpotify(state *spotify.PlaybackState, queue *spotify.Queue) 
 	st := &a.spotty
 	f := p.far
 	if state == nil || state.Item == nil || state.Item.ID == "" {
+		if f.isSpotify() && f.hand && time.Now().After(f.quiet) && !p.paused && !p.finished && p.current() == f.last {
+			f.dev.Playing = nil // Spotify ended the run before it was seen to
+			a.runEnded()
+			return
+		}
 		// Nothing plays: the queue waits, where it was.
 		if f != nil && time.Now().After(f.quiet) && f.dev.Playing != nil {
 			f.dev.Playing, f.queueKey = nil, ""
@@ -542,6 +596,9 @@ func (a *App) mirrorSpotify(state *spotify.PlaybackState, queue *spotify.Queue) 
 		return
 	}
 	if f == nil {
+		if cur := p.current(); cur != nil && !a.spotifySong(cur) {
+			return // a server's queue is here, which Spotify does not take
+		}
 		// Spotify plays elsewhere, begun there: it shows here.
 		f = &far{dev: spotDevice(state.Device), spot: true, volume: -1, at: time.Now()}
 		p.far = f
@@ -555,6 +612,9 @@ func (a *App) mirrorSpotify(state *spotify.PlaybackState, queue *spotify.Queue) 
 	}
 	if v := state.Device.VolumePercent; v != nil && f.volumeTimer == nil && !f.muted {
 		f.volume = *v
+	}
+	if f.hand && a.mirrorRun(state) {
+		return
 	}
 	a.settings.Shuffle = state.ShuffleState
 	switch state.RepeatState {
@@ -590,6 +650,44 @@ func (a *App) mirrorSpotify(state *spotify.PlaybackState, queue *spotify.Queue) 
 	p.finished = false
 	p.paused = !state.IsPlaying
 	f.position, f.at = time.Duration(state.ProgressMS)*time.Millisecond, time.Now()
+}
+
+// mirrorRun makes the player show what Spotify plays of a run of a queue
+// that has others' songs too, and reports whether it was of the run.
+// Spotify playing something else, begun in its own app, ends the run:
+// Spotify's queue is then shown, as when it is all there is.
+func (a *App) mirrorRun(state *spotify.PlaybackState) bool {
+	p := a.player
+	f := p.far
+	lo, hi := p.spotRun(max(0, p.index))
+	at := -1
+	for i := lo; i < hi && i < len(p.queue); i++ {
+		if p.queue[i].ID == state.Item.ID {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		f.hand = false
+		return false
+	}
+	pos := time.Duration(state.ProgressMS) * time.Millisecond
+	if !state.IsPlaying && !p.paused && p.queue[at] == f.last && (pos == 0 || pos >= p.queue[at].Duration()-3*time.Second) {
+		f.dev.Playing = nil // the last of the run, at its end
+		a.runEnded()
+		return true
+	}
+	if at != p.index {
+		p.countPlay()
+		p.goTo(at)
+		a.saveQueue()
+	}
+	f.dev.Playing = &jellyfin.DevicePlaying{}
+	f.queueKey = "spotify"
+	p.finished = false
+	p.paused = !state.IsPlaying
+	f.position, f.at = pos, time.Now()
+	return true
 }
 
 // spotifyDevice finds a device to play on and plays there, then: the one
@@ -698,6 +796,16 @@ func (p *player) spotifyPlay(at time.Duration) {
 		return
 	}
 	from, to := max(0, p.index-20), min(len(p.queue), p.index+180)
+	if !f.hand && p.mixed() {
+		f.hand = true
+	}
+	if f.hand {
+		// Of a queue that has others' songs too: the run of Spotify's
+		// about the song, which Aurelia goes on from.
+		lo, hi := p.spotRun(p.index)
+		from, to = max(lo, from), min(hi, to)
+		f.last = p.queue[to-1]
+	}
 	uris := make([]string, 0, to-from)
 	offset := 0
 	for i, s := range p.queue[from:to] {

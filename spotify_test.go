@@ -41,8 +41,7 @@ func testSpotifyApp(t *testing.T) (*App, *spotifytest.Server) {
 	s.Use(t.Cleanup)
 	a := newTestApp(t)
 	sess := s.Session()
-	a.settings.Spotify = &sess
-	a.setSpot(spotify.New(sess, a.keepSpotify))
+	useAccount(a, Account{Spotify: &sess})
 	a.sync()
 	wait(t, a, "the library", func() bool { return !a.syncing && len(a.lib.Songs) > 0 })
 	if a.syncErr != "" {
@@ -116,14 +115,14 @@ func TestSpotifySignIn(t *testing.T) {
 	wait(t, a, "the library", func() bool { return !a.syncing && len(a.lib.Songs) > 0 })
 	tt.Frame()
 	wantTexts(t, tt, "Divide", "Lemonade", "Road trip")
-	if a.settings.SpotifyClientID != s.ClientID || a.settings.Spotify.UserName != "Ada" {
-		t.Errorf("settings %+v", a.settings.Spotify)
+	if a.settings.SpotifyClientID != s.ClientID || a.spotifySession().UserName != "Ada" {
+		t.Errorf("settings %+v", a.settings.Accounts)
 	}
 	b, _ := os.ReadFile(a.dirs.settingsFile())
 	if !strings.Contains(strings.ReplaceAll(string(b), " ", ""), `"refreshToken":"refresh-2"`) {
 		t.Errorf("the session was not kept: %s", b)
 	}
-	if _, err := os.Stat(a.dirs.libraryFile(a.account())); err != nil {
+	if _, err := os.Stat(a.dirs.libraryFile(a.accounts()[0].key)); err != nil {
 		t.Errorf("the library was not kept: %v", err)
 	}
 	// And out: nothing of the account stays signed in.

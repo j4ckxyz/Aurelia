@@ -8,7 +8,10 @@ build (`go mod download`).
 
 The icons in `assets/icons` are from [Lucide](https://lucide.dev), under
 the ISC License, whose text is in [assets/icons/LICENSE](assets/icons/LICENSE).
-Some are drawn filled, which the license allows.
+Some are drawn filled, which the license allows. The two marks
+`brand-jellyfin.svg` and `brand-spotify.svg` are instead from
+[Simple Icons](https://simpleicons.org), under CC0 1.0 (public domain);
+Jellyfin and Spotify are the trademarks of their owners.
 
 ## Go modules
 

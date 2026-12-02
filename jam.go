@@ -174,8 +174,11 @@ func (a *App) jamControls() bool {
 }
 
 // serverID is the ID of the server signed in to, "" for none.
+//
+// A Jam is of the first server signed in to: its songs are those the
+// others may have too.
 func (a *App) serverID() string {
-	if s := a.settings.Session; s != nil {
+	if s := a.primary(); s != nil {
 		return s.ServerID
 	}
 	return ""
@@ -183,7 +186,7 @@ func (a *App) serverID() string {
 
 // jamName is the name this app goes by in a Jam.
 func (a *App) jamName() string {
-	if s := a.settings.Session; s != nil && s.UserName != "" {
+	if s := a.primary(); s != nil && s.UserName != "" {
 		return s.UserName
 	}
 	return deviceName()
@@ -195,6 +198,17 @@ func (a *App) songKey(s *library.Song) string {
 		return k
 	}
 	return jam.Key(a.serverID(), s.ID)
+}
+
+// jamSongs returns songs, but for Spotify's while this app hosts a Jam:
+// the others hear what this computer plays, which Spotify's are not.
+func (a *App) jamSongs(songs []*library.Song) []*library.Song {
+	if a.jam.host == nil || !slices.ContainsFunc(songs, a.spotifySong) {
+		return songs
+	}
+	out := slices.DeleteFunc(slices.Clone(songs), a.spotifySong)
+	a.toast("Jams play your Jellyfin songs: Spotify's are left out")
+	return out
 }
 
 // foreign reports whether a song plays through the Jam.
@@ -266,12 +280,26 @@ func (a *App) resetJam() {
 // startJam hosts a Jam.
 func (a *App) startJam() {
 	j := &a.jam
-	if j.in() || a.settings.Session == nil {
+	if j.in() || a.primary() == nil {
 		return
 	}
 	if a.player.far != nil {
 		a.toast("Play on this computer to start a Jam")
 		return
+	}
+	if p := a.player; p.mixed() {
+		// The others hear what this computer plays: Spotify's songs,
+		// which Spotify plays, are left out.
+		cur := p.current()
+		keep := func(s *library.Song) bool { return a.spotifySong(s) }
+		n := len(p.queue)
+		p.queue = slices.DeleteFunc(p.queue, keep)
+		p.unshuffled = slices.DeleteFunc(p.unshuffled, keep)
+		p.index = slices.Index(p.queue, cur)
+		p.added, p.playNexts = 0, 0
+		p.armNext()
+		a.saveQueue()
+		a.toast("Jams play your Jellyfin songs: " + count(n-len(p.queue), "Spotify song was", "Spotify songs were") + " left out of the queue")
 	}
 	a.stopLooking()
 	a.resetJam()
@@ -1479,13 +1507,14 @@ func (a *App) imageURL(id, tag string, px int) string {
 	if u := a.jamImageURL(id, tag, px); u != "" {
 		return u
 	}
-	if a.spotNow() != nil {
+	ac := a.accountFor(id)
+	switch {
+	case ac == nil:
+		return ""
+	case ac.sp != nil:
 		return spotify.ImageURL(tag, px)
 	}
-	if a.client == nil {
-		return ""
-	}
-	return a.client.ImageURL(id, "Primary", tag, px)
+	return ac.jf.ImageURL(id, "Primary", tag, px)
 }
 
 // jamLyricsURL is where the lyrics of a foreign song are.

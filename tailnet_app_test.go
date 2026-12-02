@@ -283,9 +283,9 @@ func TestTailnetProbeTimeout(t *testing.T) {
 func tailPair(t *testing.T) (host, guest *App, hf, gf *fakeTail) {
 	host = testAppWith(t, streams)
 	host.settings.Jam = true
-	host.settings.Session.UserName = "Ada"
+	host.primary().UserName = "Ada"
 	guest = testAppWith(t, streams)
-	guest.settings.Session.ServerID, guest.settings.Session.UserName = "srv2", "Bo"
+	guest.primary().ServerID, guest.primary().UserName = "srv2", "Bo"
 	hostIP, guestIP := netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2")
 	gf = &fakeTail{st: tailStatus(tailPeer("bo", "Laptop", 20, "100.64.0.2"), tailPeer("ada", "Studio", 10, "100.64.0.1"))}
 	// Everything that comes to Bo's door is from Ada's Studio.
@@ -428,7 +428,7 @@ func TestTailnetOwnDeviceJoins(t *testing.T) {
 	hf.mu.Lock()
 	hf.who = func(string) *apitype.WhoIsResponse { return whoIs("n3", "Sam's ThinkPad", 20) }
 	hf.mu.Unlock()
-	guest.settings.Session.UserName = "Ada"
+	guest.primary().UserName = "Ada"
 	guest.joinJam(host.tail.door.Addrs()[0].String(), "")
 	both(t, apps, "Sam asking", func() bool { return len(host.jam.requests) == 1 })
 	tt := ui.NewTester(host.view, 1240, 900)

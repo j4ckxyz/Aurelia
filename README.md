@@ -15,8 +15,9 @@ third to a half of that is the window's own frames on the GPU, which grow
 with the window.
 
 It plays the music side of Jellyfin only: albums, artists, songs and
-playlists. It does not show movies or shows. It can also be signed in to
-Spotify instead, [in beta](#spotify-beta); Jellyfin is what it is made
+playlists. It does not show movies or shows. It can be signed in to
+[several accounts at once](#more-than-one-account), of several servers,
+and to Spotify too, [in beta](#spotify-beta); Jellyfin is what it is made
 for, and what it recommends.
 
 | | |
@@ -339,10 +340,39 @@ tagged device's tags).
   app, only an administrator's account may read what Aurelia needs to ask
   it. Without Tailscale, nothing of it shows.
 
+## More than one account
+
+Settings ▸ Accounts ▸ Add Account signs in to one more: another Jellyfin
+server, another user of the same one, or Spotify. Their music shows as
+one library:
+
+- **One Home, one search, one Favorites.** What you played lately is in
+  the order you played it, across every account, plays in Spotify's own
+  app included. Liked songs of every account are in Favorites.
+- **A mark of where it is from.** While both Jellyfin and Spotify are
+  signed in to, songs, albums, artists and playlists carry a small
+  Jellyfin or Spotify mark. A song on both shows twice, once with each.
+  Users of one server share its files, so their songs show once.
+- **One account at a time, when you want.** Albums, Artists, Songs and
+  Favorites have a menu of the accounts beside their order.
+- **Each to its own.** A heart, a playlist change, a picture or lyrics go
+  to the account the song is of. A song goes in playlists of its own
+  service only.
+- **Queues that mix them.** A Jellyfin song can be followed by a Spotify
+  one: Aurelia hands over to Spotify for its run of songs and takes back
+  over after it, with a moment's gap at each change and no crossfade
+  across it. Downloads, the equalizer, crossfade, Jams and scrobbling
+  stay with the Jellyfin songs; a Jam is of the first server, and leaves
+  Spotify's songs out.
+- **One server down is one server down.** Only its songs dim; the rest
+  plays on.
+
+Aurelia holds one Spotify account at a time.
+
 ## Spotify (beta)
 
-Aurelia can be signed in to Spotify in place of a Jellyfin server: choose
-Spotify on the sign-in page. It is a beta. Jellyfin is what Aurelia is
+Aurelia can be signed in to Spotify, alone or beside Jellyfin servers:
+choose Spotify on the sign-in page, or Add Account in the settings. It is a beta. Jellyfin is what Aurelia is
 made for and recommends, and Spotify does not let it do everything:
 
 - **Spotify Premium, and an app of your own.** Spotify lets other
@@ -619,7 +649,8 @@ settings hold the server's token, never the password.
 ## Credits
 
 Built with [MyGo](https://github.com/egoist/mygo). Icons by
-[Lucide](https://lucide.dev). Sound through
+[Lucide](https://lucide.dev); the Jellyfin and Spotify marks by
+[Simple Icons](https://simpleicons.org), CC0. Sound through
 [Oto](https://github.com/ebitengine/oto), FLAC by
 [mewkiz/flac](https://github.com/mewkiz/flac) and MP3 by
 [go-mp3](https://github.com/hajimehoshi/go-mp3). Their licenses are in

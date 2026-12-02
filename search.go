@@ -133,7 +133,7 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 	s.play, s.leave = false, false
 	q := s.query
 	if library.Fold(q) == "" {
-		if a.isSpotify() {
+		if a.hasSpotify() {
 			a.emptyState(c, "search", "Search your library and Spotify", "Find artists, albums, songs and playlists as you type: yours first, then the rest of Spotify.")
 			return
 		}
@@ -165,13 +165,13 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 	// them.
 	songs := res.Songs
 	var spot *spotSearch
-	if a.isSpotify() {
+	if a.hasSpotify() {
 		spot = a.spotifySearch(q)
 	}
-	if len(a.lib.Songs) == 0 && a.syncing && !a.isSpotify() {
+	if cl := a.clientNow(); len(a.lib.Songs) == 0 && a.syncing && cl != nil {
 		term := q
 		a.fetch("search:"+term, func(ctx context.Context) ([]*library.Song, error) {
-			items, err := a.clientNow().SearchSongs(ctx, term, 40)
+			items, err := cl.SearchSongs(ctx, term, 40)
 			if err != nil {
 				return nil, err
 			}
@@ -195,7 +195,7 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 	if play {
 		a.playTop(top)
 	}
-	if res.Empty() && len(songs) == 0 && !a.isSpotify() {
+	if res.Empty() && len(songs) == 0 && !a.hasSpotify() {
 		a.emptyState(c, "search", "Nothing found for “"+q+"”", "Check the spelling, or try fewer words.")
 		return
 	}
@@ -264,7 +264,7 @@ func (a *App) searchPage(c *ui.Context, r *ui.Route) {
 			a.section(add, "Playlists", nil)
 			tileRows(add, len(res.Playlists), cols, func(c *ui.Context, i int) { a.playlistTile(c, res.Playlists[i]) })
 		}
-		if a.isSpotify() {
+		if spot != nil {
 			shown := map[string]bool{}
 			for _, x := range res.Artists {
 				shown[x.ID] = true

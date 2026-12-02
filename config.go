@@ -24,13 +24,17 @@ const (
 // Settings are what the app keeps between runs, in settings.json of its
 // data directory.
 type Settings struct {
+	// Accounts are the accounts signed in to, of servers and of Spotify
+	// (accounts.go).
+	Accounts []Account `json:"accounts,omitempty"`
+	// Session and Spotify are the one account of older versions, moved
+	// into Accounts as the settings are read.
 	Session *jellyfin.Session `json:"session,omitempty"`
-	// Spotify is the Spotify account signed in to, in place of a server,
-	// and SpotifyClientID the app of the user's own it was through, kept
-	// for signing in again.
-	Spotify         *spotify.Session `json:"spotify,omitempty"`
-	SpotifyClientID string           `json:"spotifyClientId,omitempty"`
-	DeviceID        string           `json:"deviceId"`
+	Spotify *spotify.Session  `json:"spotify,omitempty"`
+	// SpotifyClientID is the app of the user's own that Spotify was
+	// signed in to through, kept for signing in again.
+	SpotifyClientID string `json:"spotifyClientId,omitempty"`
+	DeviceID        string `json:"deviceId"`
 	// Theme is the ID of a theme, or "auto" for Aurelia's own, light or
 	// dark as the system is.
 	Theme     string  `json:"theme"`
@@ -223,6 +227,7 @@ func loadSettings(d dirs) Settings {
 		s.PictureCacheMB = defaultPictureCacheMB
 	}
 	s.Volume = max(0, min(1, s.Volume))
+	s.migrateAccounts()
 	return s
 }
 

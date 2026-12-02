@@ -45,9 +45,8 @@ func testAppWith(t *testing.T, handler http.Handler) *App {
 	// No pictures: a test has no window to hand them to, and would ask
 	// the server for them again in every frame.
 	a.pictures = func(string) *ui.Bitmap { return nil }
-	a.settings.Session = &jellyfin.Session{Server: srv.URL, ServerID: "srv", ServerName: "Test", UserID: "u", UserName: "Ada", Token: "t", DeviceID: "d"}
+	useAccount(a, Account{Jellyfin: &jellyfin.Session{Server: srv.URL, ServerID: "srv", ServerName: "Test", UserID: "u", UserName: "Ada", Token: "t", DeviceID: "d"}})
 	a.settings.Theme = theme.DefaultDark
-	a.setClient(jellyfin.New(*a.settings.Session))
 	a.setLibrary(library.Build(library.Data{
 		Version: 1,
 		Artists: []library.Artist{{ID: "ar1", Name: "Ed Sheeran"}, {ID: "ar2", Name: "Beyoncé"}},
@@ -472,8 +471,7 @@ func TestQueueComesBack(t *testing.T) {
 	a.queueWrites.Wait() // written on another goroutine
 
 	b := newApp(a.dirs, true)
-	b.settings.Session = a.settings.Session
-	b.setClient(a.clientNow())
+	useAccount(b, Account{Jellyfin: a.primary()})
 	b.setLibrary(library.Build(a.lib.Data))
 	p := b.player
 	if got := queueIDs(p); got != "s1 s2 s4" || p.current() == nil || p.current().ID != "s2" {
@@ -556,6 +554,8 @@ func TestSignedOut(t *testing.T) {
 	a.router.Push("/settings")
 	tt.Frame()
 	click(t, tt, "Sign out")
+	tt.Frame()
+	click(t, tt, "Sign Out") // asked first
 	tt.Frame()
 	wantTexts(t, tt, "Sign in to your Jellyfin server", "Server", "Username", "Password")
 	if a.signedIn() || !a.lib.IsEmpty() || a.clientNow() != nil {

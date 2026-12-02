@@ -18,7 +18,7 @@ const radioSize = 50
 // mixOf asks the server for songs like an item and gives those that the
 // library has, on the interface's goroutine.
 func (a *App) mixOf(kind, id string, limit int, done func(songs []*library.Song, err error)) {
-	cl := a.clientNow()
+	cl := a.clientFor(id)
 	if cl == nil {
 		done(nil, nil)
 		return
@@ -110,7 +110,7 @@ func (a *App) artistMenu(m *ui.Menu, ar *library.Artist) {
 		a.toast("Added to the queue")
 	}
 	m.Separator()
-	if !a.isSpotify() && m.Item("Start Radio").Chosen() {
+	if !a.spotifyItem(ar.ID) && m.Item("Start Radio").Chosen() {
 		a.startRadio("Artists", ar.ID, ar.Name, nil)
 	}
 	a.pinMenu(m, "artist", ar.ID, ar.Name)

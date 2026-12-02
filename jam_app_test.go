@@ -51,7 +51,7 @@ func both(t *testing.T, apps []*App, what string, cond func() bool) {
 func guestOf(t *testing.T, host *App, name, server string) *App {
 	t.Helper()
 	g := testAppWith(t, streams)
-	g.settings.Session.ServerID, g.settings.Session.UserName = server, name
+	g.primary().ServerID, g.primary().UserName = server, name
 	g.settings.Jam = true
 	h := host.jam.host
 	g.joinJam("127.0.0.1:"+strconv.Itoa(h.Port()), h.Code())
@@ -87,7 +87,7 @@ func readAll(t *testing.T, open func() (*audio.File, error)) string {
 func TestJamAcrossServers(t *testing.T) {
 	host := testAppWith(t, streams)
 	host.settings.Jam = true
-	host.settings.Session.UserName = "Ada"
+	host.primary().UserName = "Ada"
 	host.startJam()
 	if host.jam.host == nil {
 		t.Fatal("the Jam did not start")
@@ -95,7 +95,7 @@ func TestJamAcrossServers(t *testing.T) {
 	t.Cleanup(host.stopJam)
 
 	guest := testAppWith(t, streams)
-	guest.settings.Session.ServerID, guest.settings.Session.UserName = "srv2", "Bo"
+	guest.primary().ServerID, guest.primary().UserName = "srv2", "Bo"
 	guest.settings.Jam = true
 	// What the guest had: it comes back.
 	guest.player.play(guest.lib.AlbumSongs("al2"), 0)

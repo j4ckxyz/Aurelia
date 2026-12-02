@@ -29,7 +29,7 @@ type infoState struct {
 func (a *App) openInfo(s *library.Song) {
 	in := &a.info
 	*in = infoState{open: true, song: s}
-	cl := a.clientNow()
+	cl := a.songClient(s)
 	if cl == nil {
 		return
 	}

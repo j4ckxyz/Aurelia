@@ -310,7 +310,7 @@ func (a *App) settingsPage(c *ui.Context) {
 					}
 				})
 			})
-			if !a.isSpotify() { // Spotify scrobbles what it plays itself
+			if a.hasJellyfin() { // Spotify scrobbles what it plays itself
 				a.settingsHead(c, "Scrobbling")
 				a.card(c, func() { a.scrobbleSettings(c) })
 			}
@@ -320,7 +320,7 @@ func (a *App) settingsPage(c *ui.Context) {
 			a.settingsHead(c, "Storage")
 			a.card(c, func() {
 				d := a.downloads
-				if !a.isSpotify() {
+				if a.hasJellyfin() {
 					a.setting(c, "Downloads", fmt.Sprintf("%s kept to play without the server, using %s. They stay until you remove them.", count(len(d.done), "song", "songs"), bytesText(d.size())), func() {
 						if a.pillButton(c, "", "Manage", false).Clicked() {
 							a.goTo("/downloads")
@@ -383,7 +383,7 @@ func (a *App) settingsPage(c *ui.Context) {
 						a.sync()
 					}
 				})
-				if !a.isSpotify() {
+				if a.hasJellyfin() {
 					a.setting(c, "Other people's playlists", "Show the playlists that others on the server made public, among your own.", func() {
 						if ui.Switch(c.Key("others-playlists"), &a.settings.OthersPlaylists).Label("Other people's playlists").Changed() {
 							a.saveSettings()
@@ -392,35 +392,20 @@ func (a *App) settingsPage(c *ui.Context) {
 				}
 			})
 
-			a.settingsHead(c, "Account")
-			a.card(c, func() {
-				if s := a.settings.Spotify; s != nil {
-					a.setting(c, s.UserName, "Spotify (beta), through your app "+s.ClientID[:min(6, len(s.ClientID))]+"…", func() {
-						if a.pillButton(c, "log-out", "Sign out", false).Clicked() {
-							a.signOut()
-						}
-					})
-				}
-				if s := a.settings.Session; s != nil {
-					a.setting(c, s.UserName, s.ServerName+" · "+s.Server, func() {
-						if a.pillButton(c, "log-out", "Sign out", false).Clicked() {
-							a.signOut()
-						}
-					})
-				}
-			})
+			a.settingsHead(c, "Accounts")
+			a.card(c, func() { a.accountsCard(c) })
 
 			a.settingsHead(c, "Updates")
 			a.updatesCard(c)
 
-			if !a.isSpotify() { // a Jam plays from a Jellyfin server
+			if a.hasJellyfin() { // a Jam plays from a Jellyfin server
 				a.settingsHead(c, "Beta")
 				a.card(c, func() { a.jamSettings(c) })
 			}
 
 			a.settingsHead(c, "About")
 			a.card(c, func() {
-				a.setting(c, "About Aurelia", "A native music player for Jellyfin, and for Spotify in beta, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license. Aurelia is not affiliated with the Jellyfin project or with Spotify.", nil2)
+				a.setting(c, "About Aurelia", "A native music player for Jellyfin, and for Spotify in beta, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license; the Jellyfin and Spotify marks by Simple Icons, CC0. Aurelia is not affiliated with the Jellyfin project or with Spotify.", nil2)
 			})
 		})
 	})

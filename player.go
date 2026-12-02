@@ -66,7 +66,7 @@ type player struct {
 	// queueTold is the queue the server was last told, for the devices
 	// that control this one.
 	queueTold string
-	reports   chan func(ctx context.Context, c *jellyfin.Client)
+	reports   chan func(ctx context.Context)
 	// sleep is the timer that stops the music, and sleepGen counts its
 	// changes, for a fade that is going to know it was cancelled.
 	sleep    sleepTimer
@@ -80,7 +80,7 @@ type player struct {
 }
 
 func newPlayer(app *App) *player {
-	p := &player{app: app, index: -1, nextIndex: -1, reports: make(chan func(context.Context, *jellyfin.Client), 32)}
+	p := &player{app: app, index: -1, nextIndex: -1, reports: make(chan func(context.Context), 32)}
 	client := &http.Client{} // no timeout: a song downloads as long as it takes
 	p.cache, p.err = audio.NewCache(app.dirs.audio(), int64(app.settings.AudioCacheMB)<<20, client)
 	if p.err == nil && !app.silent {
@@ -113,11 +113,9 @@ func newPlayer(app *App) *player {
 	// One at a time and in order: a stop never overtakes its start.
 	go func() {
 		for fn := range p.reports {
-			if c := app.clientNow(); c != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				fn(ctx, c)
-				cancel()
-			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			fn(ctx)
+			cancel()
 		}
 	}()
 	return p
@@ -165,6 +163,36 @@ func (p *player) state() audio.State {
 	return st
 }
 
+// mixed reports whether the queue has songs of Spotify's and of servers
+// both, which Spotify and Aurelia take turns playing.
+func (p *player) mixed() bool {
+	var spot, other bool
+	for _, s := range p.queue {
+		if p.app.spotifySong(s) {
+			spot = true
+		} else {
+			other = true
+		}
+		if spot && other {
+			return true
+		}
+	}
+	return false
+}
+
+// spotRun returns where the run of Spotify's songs about the one at i
+// starts and ends in the queue.
+func (p *player) spotRun(i int) (lo, hi int) {
+	lo, hi = i, i+1
+	for lo > 0 && p.app.spotifySong(p.queue[lo-1]) {
+		lo--
+	}
+	for hi < len(p.queue) && p.app.spotifySong(p.queue[hi]) {
+		hi++
+	}
+	return lo, hi
+}
+
 // playing reports whether sound comes, or is about to.
 func (p *player) playing() bool {
 	return p.current() != nil && !p.finished && !p.paused
@@ -178,6 +206,10 @@ func (p *player) trackOf(s *library.Song) *audio.Track {
 		// A song of another's server, in a Jam.
 		return &audio.Track{ID: id, Duration: s.Duration(), GainDB: s.GainDB, Groove: app.grooveOf(s), Open: open}
 	}
+	key := ""
+	if ac := app.songAccount(s); ac != nil {
+		key = ac.key
+	}
 	return &audio.Track{
 		ID: id, Duration: s.Duration(), GainDB: s.GainDB, Groove: app.grooveOf(s),
 		Open: func() (*audio.File, error) {
@@ -188,7 +220,7 @@ func (p *player) trackOf(s *library.Song) *audio.Track {
 				})
 			}
 			return p.cache.Open(id+"-"+quality.Key(), func(ctx context.Context) (*http.Request, error) {
-				c := app.clientNow()
+				c := app.clientOfKey(key)
 				if c == nil {
 					return nil, jellyfin.ErrUnauthorized
 				}
@@ -215,10 +247,18 @@ func (p *player) play(songs []*library.Song, start int) {
 		p.app.askAdd(songs, false)
 		return
 	}
+	if p.app.jam.host != nil {
+		first := songs[max(0, min(start, len(songs)-1))]
+		songs = p.app.jamSongs(songs)
+		if len(songs) == 0 {
+			return
+		}
+		start = max(0, slices.Index(songs, first))
+	}
 	if p.app.settings.Shuffle {
 		p.app.settings.Shuffle = false
 		p.app.saveSettings()
-		if p.app.isSpotify() {
+		if p.app.allSpotify(songs) {
 			p.app.spotty.shuffleAfter = -1 // and Spotify's own
 		}
 	}
@@ -264,11 +304,14 @@ func (p *player) playShuffled(songs []*library.Song) {
 		p.app.askAdd(songs, false)
 		return
 	}
+	if songs = p.app.jamSongs(songs); len(songs) == 0 {
+		return
+	}
 	p.app.settings.Shuffle = true
 	p.app.saveSettings()
 	p.unshuffled, p.added, p.playNexts = slices.Clone(songs), 0, 0
 	p.queue = slices.Clone(songs)
-	if p.app.isSpotify() {
+	if p.app.allSpotify(songs) {
 		// From any song, with Spotify's own shuffle on after it.
 		p.app.spotty.shuffleAfter = 1
 		p.failures = 0
@@ -289,10 +332,29 @@ func (p *player) playIndex(i int) {
 	if i < 0 || i >= len(p.queue) {
 		return
 	}
-	if p.far == nil && p.app.isSpotify() {
-		// Spotify plays on a device of its own: one is found first.
-		p.index, p.cold, p.finished = i, false, false
-		p.app.spotifyDevice(func() { p.farPlay(0) })
+	spot := p.app.spotifySong(p.queue[i])
+	if f := p.far; f.isSpotify() && !spot {
+		// A song Spotify does not have, after Spotify's: it plays here.
+		p.app.handBack()
+	}
+	if p.far == nil && spot {
+		// Spotify plays on a device of its own: one is found first. What
+		// played here stops.
+		p.reportStop()
+		if p.engine != nil && p.track != nil {
+			p.engine.Stop()
+		}
+		p.track, p.next, p.nextIndex = nil, nil, -1
+		p.goTo(i)
+		p.cold, p.finished = false, false
+		hand := p.mixed()
+		p.app.spotifyDevice(func() {
+			if hand && p.far.isSpotify() {
+				p.far.hand = true
+			}
+			p.farPlay(0)
+		})
+		p.app.saveQueue()
 		return
 	}
 	if p.far != nil {
@@ -460,6 +522,12 @@ func (p *player) armNext() {
 		p.engine.SetNext(nil)
 		return
 	}
+	if p.app.spotifySong(p.queue[i]) {
+		// Spotify plays it, not the engine.
+		p.next, p.nextIndex = nil, -1
+		p.engine.SetNext(nil)
+		return
+	}
 	if p.next != nil && p.nextIndex == i && p.next.ID == p.queue[i].ID {
 		return
 	}
@@ -545,7 +613,7 @@ func (p *player) toggle() {
 		p.app.askJam(jam.Ask{Op: op})
 		return
 	}
-	if p.far == nil && p.app.isSpotify() {
+	if p.far == nil && p.app.spotifySong(p.current()) {
 		at := p.state().Position
 		if p.finished {
 			p.index, at = 0, 0
@@ -623,7 +691,7 @@ func (p *player) skip() {
 		p.app.askJam(jam.Ask{Op: jam.OpSkip})
 		return
 	}
-	if p.far != nil {
+	if p.far != nil && !p.far.hand {
 		p.app.playstate("NextTrack", 0)
 		return
 	}
@@ -650,7 +718,7 @@ func (p *player) previous() {
 		p.app.askJam(jam.Ask{Op: jam.OpPrevious})
 		return
 	}
-	if p.far != nil {
+	if p.far != nil && !p.far.hand {
 		p.app.playstate("PreviousTrack", 0)
 		return
 	}
@@ -799,6 +867,7 @@ func (p *player) playNext(songs []*library.Song) {
 		p.app.askAdd(songs, true)
 		return
 	}
+	songs = p.app.jamSongs(songs)
 	if p.addsHere(songs, "PlayNext") {
 		lo, _ := p.addedRun()
 		at := lo + p.playNexts
@@ -816,6 +885,7 @@ func (p *player) enqueue(songs []*library.Song) {
 		p.app.askAdd(songs, false)
 		return
 	}
+	songs = p.app.jamSongs(songs)
 	if p.addsHere(songs, "PlayLast") {
 		_, hi := p.addedRun()
 		p.added += len(songs)
@@ -831,6 +901,7 @@ func (p *player) extend(songs []*library.Song) {
 		p.app.askAdd(songs, false)
 		return
 	}
+	songs = p.app.jamSongs(songs)
 	if p.addsHere(songs, "PlayLast") {
 		if p.unshuffled != nil {
 			p.unshuffled = append(p.unshuffled, songs...)
@@ -863,8 +934,8 @@ func (p *player) insert(i int, songs []*library.Song) {
 // whether one plays: its queue is its own to change.
 func (p *player) farAdd(command string, songs []*library.Song) bool {
 	f := p.far
-	if f == nil || f.dev.Playing == nil {
-		return false
+	if f == nil || f.dev.Playing == nil || f.hand {
+		return false // a queue Spotify plays a run of is Aurelia's
 	}
 	if f.spot {
 		p.app.spotifyAdd(songs)
@@ -1079,9 +1150,14 @@ func (p *player) stop() {
 	p.track, p.next, p.nextIndex = nil, nil, -1
 }
 
-func (p *player) report(fn func(ctx context.Context, c *jellyfin.Client)) {
+// report tells the server of a song what plays of it.
+func (p *player) report(s *library.Song, fn func(ctx context.Context, c *jellyfin.Client)) {
+	c := p.app.songClient(s)
+	if c == nil {
+		return
+	}
 	select {
-	case p.reports <- fn:
+	case p.reports <- func(ctx context.Context) { fn(ctx, c) }:
 	default: // the server is not answering: what plays matters more
 	}
 }
@@ -1097,7 +1173,7 @@ func (p *player) reportStart() {
 	p.reported = time.Now()
 	p.queueTold = ""
 	pb := p.playback(s, 0, false)
-	p.report(func(ctx context.Context, c *jellyfin.Client) { c.ReportStart(ctx, pb) })
+	p.report(s, func(ctx context.Context, c *jellyfin.Client) { c.ReportStart(ctx, pb) })
 }
 
 // playback is what the server is told of the song playing, with what a
@@ -1130,7 +1206,7 @@ func (p *player) reportProgress(now bool) {
 	p.reported = time.Now()
 	st := p.state()
 	pb := p.playback(s, st.Position, st.Paused)
-	p.report(func(ctx context.Context, c *jellyfin.Client) { c.ReportProgress(ctx, pb) })
+	p.report(s, func(ctx context.Context, c *jellyfin.Client) { c.ReportProgress(ctx, pb) })
 }
 
 func (p *player) reportStop() {
@@ -1145,7 +1221,7 @@ func (p *player) reportStopAt(s *library.Song, at time.Duration) {
 	}
 	pb := jellyfin.Playback{SongID: s.ID, SessionID: p.session, Position: at}
 	p.session = ""
-	p.report(func(ctx context.Context, c *jellyfin.Client) { c.ReportStop(ctx, pb) })
+	p.report(s, func(ctx context.Context, c *jellyfin.Client) { c.ReportStop(ctx, pb) })
 }
 
 // engineRate is the rate the sound card plays at, 0 without one.

@@ -170,9 +170,9 @@ func (a *App) keepHouse() {
 			a.player.tickSleep(time.Now())
 			a.scrobbleTick(time.Now())
 			// What a device playing in this computer's place does.
-			if a.isSpotify() {
+			if f := a.player.far; a.hasSpotify() && (f == nil || f.spot) {
 				a.spotifyTick()
-			} else if f := a.player.far; f != nil && time.Since(f.polledAt) >= farPoll {
+			} else if f != nil && time.Since(f.polledAt) >= farPoll {
 				a.pollFar()
 			}
 		})
@@ -232,7 +232,8 @@ func (a *App) mediaKeys() {
 // quit tells the server the song stopped, and keeps the settings.
 func (a *App) quit() {
 	p := a.player
-	if s, c := p.current(), a.clientNow(); s != nil && c != nil && p.session != "" && !p.finished {
+	if s := p.current(); s != nil && a.songClient(s) != nil && p.session != "" && !p.finished && p.far == nil {
+		c := a.songClient(s)
 		pb := jellyfin.Playback{SongID: s.ID, SessionID: p.session, Position: p.state().Position}
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		c.ReportStop(ctx, pb)
