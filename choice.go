@@ -250,7 +250,7 @@ func moveEntries(entries []string, from []int, to int) ([]string, []entryMove) {
 // list has it, to before the one at place to: here at once, and then on
 // the server. The songs moved are the ones chosen after it.
 func (a *App) movePlaylistSongs(pl *library.Playlist, list []*library.Song, from []int, to int) {
-	if pl.Others || len(from) == 0 {
+	if pl.Others || pl.Followed || len(from) == 0 {
 		return
 	}
 	entries := make([]string, len(list))
@@ -281,18 +281,35 @@ func (a *App) movePlaylistSongs(pl *library.Playlist, list []*library.Song, from
 	}
 	ch.pivot = first
 	a.chosen = ch
-	cl := a.clientNow()
-	if cl == nil {
+	cl, sc := a.clientNow(), a.spotNow()
+	if cl == nil && sc == nil {
 		return
+	}
+	var spot [][2]int
+	if sc != nil {
+		var ok bool
+		if spot, ok = spotifyMoves(entries, moves); !ok {
+			a.toast("The playlist changed: open it again")
+			a.refreshPlaylists(nil)
+			return
+		}
 	}
 	id := pl.ID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		var err error
-		for _, mv := range moves {
-			if err = cl.MoveInPlaylist(ctx, id, mv.entry, mv.to); err != nil {
-				break
+		if sc != nil {
+			for _, mv := range spot {
+				if err = sc.MovePlaylistItem(ctx, id, mv[0], mv[1]); err != nil {
+					break
+				}
+			}
+		} else {
+			for _, mv := range moves {
+				if err = cl.MoveInPlaylist(ctx, id, mv.entry, mv.to); err != nil {
+					break
+				}
 			}
 		}
 		a.update(func() {

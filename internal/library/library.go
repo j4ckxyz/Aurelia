@@ -31,6 +31,9 @@ type Album struct {
 	Songs     int      `json:"songs,omitempty"`
 	Seconds   float64  `json:"seconds,omitempty"`
 	Genres    []string `json:"genres,omitempty"`
+	// Partial marks an album of which only some songs are known, as one a
+	// liked song of Spotify is from: its page asks for the rest.
+	Partial bool `json:"partial,omitempty"`
 
 	nameKey, extraKey string
 	// SortKey and ArtistKey order albums by name and by artist.
@@ -100,6 +103,11 @@ type Playlist struct {
 	// worse than showing one of another's, but it is not deleted from
 	// here: the server lets an administrator delete anyone's.
 	Unsure bool `json:"unsure,omitempty"`
+	// Followed marks a playlist of someone else's that the user keeps in
+	// their library, as Spotify's are: shown with their own, not theirs to
+	// change, and with songs the service may not tell.
+	Followed  bool   `json:"followed,omitempty"`
+	OwnerName string `json:"owner,omitempty"`
 
 	nameKey string
 }
@@ -112,6 +120,21 @@ type Data struct {
 	Artists   []Artist   `json:"artists"`
 	Songs     []Song     `json:"songs"`
 	Playlists []Playlist `json:"playlists"`
+
+	// Source is the service the library is of: "" for Jellyfin, or
+	// "spotify".
+	Source string `json:"source,omitempty"`
+	// The More lists hold what is known beyond the library, so that it
+	// can be shown and played: the albums and artists of liked songs, the
+	// songs played lately. They are found by ID, not listed.
+	MoreAlbums  []Album  `json:"moreAlbums,omitempty"`
+	MoreArtists []Artist `json:"moreArtists,omitempty"`
+	MoreSongs   []Song   `json:"moreSongs,omitempty"`
+	// TopSongs and TopArtists are the IDs of what the user plays most,
+	// the most first, where the service tells it rather than counting
+	// plays.
+	TopSongs   []string `json:"topSongs,omitempty"`
+	TopArtists []string `json:"topArtists,omitempty"`
 }
 
 const dataVersion = 1
@@ -157,14 +180,23 @@ func Build(d Data) *Library {
 		names[s] = s
 		return s
 	}
-	for i := range l.Artists {
-		a := &l.Artists[i]
+	addArtist := func(a *Artist) {
 		a.nameKey = Fold(a.Name)
 		a.SortKey = sortKey(a.Name)
-		l.artists[a.ID] = a
+		if l.artists[a.ID] == nil {
+			l.artists[a.ID] = a
+		}
 	}
-	for i := range l.Albums {
-		a := &l.Albums[i]
+	for i := range l.Artists {
+		addArtist(&l.Artists[i])
+	}
+	for i := range l.MoreArtists {
+		addArtist(&l.MoreArtists[i])
+	}
+	addAlbum := func(a *Album) {
+		if l.albums[a.ID] != nil {
+			return
+		}
 		a.Artist = intern(a.Artist)
 		a.nameKey, a.extraKey = Fold(a.Name), intern(Fold(a.Artist))
 		a.SortKey, a.ArtistKey = sortKey(a.Name), intern(sortKey(a.Artist))
@@ -173,8 +205,16 @@ func Build(d Data) *Library {
 			l.artistAlbums[id] = append(l.artistAlbums[id], a)
 		}
 	}
-	for i := range l.Songs {
-		s := &l.Songs[i]
+	for i := range l.Albums {
+		addAlbum(&l.Albums[i])
+	}
+	for i := range l.MoreAlbums {
+		addAlbum(&l.MoreAlbums[i])
+	}
+	addSong := func(s *Song) {
+		if l.songs[s.ID] != nil {
+			return
+		}
 		s.Album, s.Artist = intern(s.Album), intern(s.Artist)
 		s.nameKey, s.extraKey = Fold(s.Name), intern(Fold(s.Artist+" "+s.Album))
 		s.SortKey, s.ArtistKey, s.AlbumKey = s.nameKey, intern(sortKey(s.Artist)), intern(sortKey(s.Album))
@@ -191,6 +231,12 @@ func Build(d Data) *Library {
 			}
 		}
 	}
+	for i := range l.Songs {
+		addSong(&l.Songs[i])
+	}
+	for i := range l.MoreSongs {
+		addSong(&l.MoreSongs[i])
+	}
 	for i := range l.Playlists {
 		p := &l.Playlists[i]
 		p.nameKey = Fold(p.Name)
@@ -200,7 +246,7 @@ func Build(d Data) *Library {
 		slices.SortStableFunc(songs, func(a, b *Song) int {
 			return cmp.Or(cmp.Compare(a.Disc, b.Disc), cmp.Compare(a.Track, b.Track), cmp.Compare(a.nameKey, b.nameKey))
 		})
-		if a := l.albums[id]; a != nil {
+		if a := l.albums[id]; a != nil && !a.Partial {
 			a.Songs, a.Seconds = len(songs), 0
 			for _, s := range songs {
 				a.Seconds += s.Seconds
@@ -263,6 +309,100 @@ func (l *Library) ArtistSongs(id string) []*Song { return l.artistSongs[id] }
 
 // AppearsOn returns the albums of others that an artist has songs on.
 func (l *Library) AppearsOn(id string) []*Album { return l.appearsOn[id] }
+
+// AddAlbum puts in an album read whole from the service, beyond the
+// library or known only in part, so that its page shows all of it. Songs
+// the library has stay the ones it has.
+func (l *Library) AddAlbum(al Album, songs []Song) []*Song {
+	a := l.albums[al.ID]
+	if a == nil {
+		a = new(Album)
+		*a = al
+		a.nameKey, a.extraKey = Fold(a.Name), Fold(a.Artist)
+		a.SortKey, a.ArtistKey = sortKey(a.Name), sortKey(a.Artist)
+		l.albums[a.ID] = a
+		for _, id := range a.ArtistIDs {
+			if !slices.Contains(l.artistAlbums[id], a) {
+				l.artistAlbums[id] = append(l.artistAlbums[id], a)
+			}
+		}
+	}
+	list := l.AddSongs(songs)
+	slices.SortStableFunc(list, func(x, y *Song) int {
+		return cmp.Or(cmp.Compare(x.Disc, y.Disc), cmp.Compare(x.Track, y.Track))
+	})
+	l.albumSongs[a.ID] = list
+	a.Partial, a.Songs, a.Seconds = false, len(list), 0
+	for _, s := range list {
+		a.Seconds += s.Seconds
+	}
+	return list
+}
+
+// AddArtists puts in artists read from the service; one known without a
+// picture takes the picture.
+func (l *Library) AddArtists(list []Artist) {
+	for _, ar := range list {
+		if cur := l.artists[ar.ID]; cur != nil {
+			if cur.ImageTag == "" {
+				cur.ImageTag = ar.ImageTag
+			}
+			continue
+		}
+		a := new(Artist)
+		*a = ar
+		a.nameKey, a.SortKey = Fold(a.Name), sortKey(a.Name)
+		l.artists[a.ID] = a
+	}
+}
+
+// AddPartialAlbums puts in albums read from the service without their
+// songs, as an artist's or a search's: the library's own stay as they
+// are, and the others' pages ask for their songs.
+func (l *Library) AddPartialAlbums(list []Album) {
+	touched := map[string]bool{}
+	for _, al := range list {
+		if l.albums[al.ID] != nil {
+			continue
+		}
+		a := new(Album)
+		*a = al
+		a.Partial = true
+		a.nameKey, a.extraKey = Fold(a.Name), Fold(a.Artist)
+		a.SortKey, a.ArtistKey = sortKey(a.Name), sortKey(a.Artist)
+		l.albums[a.ID] = a
+		for _, id := range a.ArtistIDs {
+			l.artistAlbums[id] = append(l.artistAlbums[id], a)
+			touched[id] = true
+		}
+	}
+	for id := range touched {
+		slices.SortStableFunc(l.artistAlbums[id], func(a, b *Album) int {
+			return cmp.Or(cmp.Compare(b.Year, a.Year), cmp.Compare(a.SortKey, b.SortKey))
+		})
+	}
+}
+
+// AddSongs puts in songs read from the service, as those of a playlist
+// or a search, and returns the library's own for each: one already known
+// is the one kept, so that a favorite set on it shows everywhere.
+func (l *Library) AddSongs(songs []Song) []*Song {
+	out := make([]*Song, 0, len(songs))
+	for _, sg := range songs {
+		s := l.songs[sg.ID]
+		if s == nil {
+			s = new(Song)
+			*s = sg
+			PrepareSong(s)
+			l.songs[s.ID] = s
+			for _, id := range s.ArtistIDs {
+				l.artistSongs[id] = append(l.artistSongs[id], s)
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
 
 // IsEmpty reports whether the library holds nothing yet.
 func (l *Library) IsEmpty() bool {

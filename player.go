@@ -17,6 +17,7 @@ import (
 	"aurelia/internal/jam"
 	"aurelia/internal/jellyfin"
 	"aurelia/internal/library"
+	"aurelia/internal/spotify"
 )
 
 // player is the queue: the songs to play, which one plays, and in what
@@ -217,6 +218,9 @@ func (p *player) play(songs []*library.Song, start int) {
 	if p.app.settings.Shuffle {
 		p.app.settings.Shuffle = false
 		p.app.saveSettings()
+		if p.app.isSpotify() {
+			p.app.spotty.shuffleAfter = -1 // and Spotify's own
+		}
 	}
 	start = max(0, min(start, len(songs)-1))
 	p.unshuffled, p.added, p.playNexts = nil, 0, 0
@@ -264,6 +268,13 @@ func (p *player) playShuffled(songs []*library.Song) {
 	p.app.saveSettings()
 	p.unshuffled, p.added, p.playNexts = slices.Clone(songs), 0, 0
 	p.queue = slices.Clone(songs)
+	if p.app.isSpotify() {
+		// From any song, with Spotify's own shuffle on after it.
+		p.app.spotty.shuffleAfter = 1
+		p.failures = 0
+		p.playIndex(mrand.IntN(len(songs)))
+		return
+	}
 	shuffle(p.queue)
 	p.failures = 0
 	p.playIndex(0)
@@ -276,6 +287,12 @@ func shuffle(s []*library.Song) {
 // playIndex plays the song at i of the queue, from its start.
 func (p *player) playIndex(i int) {
 	if i < 0 || i >= len(p.queue) {
+		return
+	}
+	if p.far == nil && p.app.isSpotify() {
+		// Spotify plays on a device of its own: one is found first.
+		p.index, p.cold, p.finished = i, false, false
+		p.app.spotifyDevice(func() { p.farPlay(0) })
 		return
 	}
 	if p.far != nil {
@@ -528,6 +545,14 @@ func (p *player) toggle() {
 		p.app.askJam(jam.Ask{Op: op})
 		return
 	}
+	if p.far == nil && p.app.isSpotify() {
+		at := p.state().Position
+		if p.finished {
+			p.index, at = 0, 0
+		}
+		p.app.spotifyDevice(func() { p.farPlay(at) })
+		return
+	}
 	if f := p.far; f != nil {
 		switch {
 		case f.dev.Playing == nil || f.queueKey == "":
@@ -700,6 +725,12 @@ func (p *player) setShuffle(on bool) {
 	if cur == nil {
 		return
 	}
+	if f := p.far; f.isSpotify() {
+		p.app.spotifySend("shuffle", func(ctx context.Context, sc *spotify.Client, dev string) error {
+			return sc.SetShuffle(ctx, dev, on)
+		})
+		return
+	}
 	if f := p.far; f != nil {
 		mode := map[bool]string{false: "Sorted", true: "Shuffle"}[on]
 		p.app.send("shuffle", func(ctx context.Context, c *jellyfin.Client) error {
@@ -743,6 +774,13 @@ func (p *player) setRepeat(mode int) {
 	p.app.jamNote(jam.Event{Op: jam.OpRepeat, Mode: mode})
 	p.app.settings.Repeat = mode
 	p.app.saveSettings()
+	if f := p.far; f.isSpotify() {
+		state := []string{repeatOff: "off", repeatAll: "context", repeatOne: "track"}[p.app.settings.Repeat]
+		p.app.spotifySend("repeat", func(ctx context.Context, sc *spotify.Client, dev string) error {
+			return sc.SetRepeat(ctx, dev, state)
+		})
+		return
+	}
 	if f := p.far; f != nil {
 		mode := repeatModes[p.app.settings.Repeat]
 		p.app.send("repeat", func(ctx context.Context, c *jellyfin.Client) error {
@@ -827,6 +865,10 @@ func (p *player) farAdd(command string, songs []*library.Song) bool {
 	f := p.far
 	if f == nil || f.dev.Playing == nil {
 		return false
+	}
+	if f.spot {
+		p.app.spotifyAdd(songs)
+		return true
 	}
 	ids := make([]string, 0, len(songs))
 	for _, s := range songs[:min(len(songs), 200)] {

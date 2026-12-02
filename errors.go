@@ -9,10 +9,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"aurelia/internal/jellyfin"
+	"aurelia/internal/spotify"
 )
 
 // friendly words an error for a person: which step of the way failed,
@@ -28,6 +30,9 @@ func friendly(err error) string {
 		via = nil // reached directly, whatever the setting
 	}
 
+	if text := spotifyFriendly(err); text != "" {
+		return text
+	}
 	var status *jellyfin.StatusError
 	var notJellyfin *jellyfin.NotJellyfinError
 	switch {
@@ -265,4 +270,35 @@ func cut(err error) bool {
 	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || strings.HasSuffix(msg, "EOF") ||
 		strings.Contains(msg, "reset by peer") || strings.Contains(msg, "forcibly closed") ||
 		strings.Contains(msg, "connection was aborted") || strings.Contains(msg, "handshake failure")
+}
+
+// spotifyFriendly says what went wrong with Spotify, "" for an error that
+// is not Spotify's.
+func spotifyFriendly(err error) string {
+	var e *spotify.Error
+	switch {
+	case errors.Is(err, spotify.ErrUnauthorized):
+		return "Spotify no longer accepts this sign-in. Sign in again."
+	case errors.Is(err, spotify.ErrDenied):
+		return "The sign-in was not allowed on Spotify's page."
+	case errors.Is(err, spotify.ErrPortBusy):
+		return "Another program holds " + spotify.RedirectURI() + ", where Spotify sends the browser back to. Close it, and sign in again."
+	case !errors.As(err, &e):
+		return ""
+	case e.Reason == spotify.ReasonPremium:
+		return "Spotify lets apps control what plays for Premium accounts only."
+	case e.Reason == spotify.ReasonNoDevice:
+		return "No Spotify is open to play on. Open Spotify on this computer, a phone or a speaker."
+	case e.What == "sign-in" && strings.Contains(e.Message, "invalid_client"):
+		return "Spotify does not know that client ID. Copy it again from the app in Spotify's dashboard."
+	case e.What == "sign-in":
+		return "Spotify did not accept the sign-in: " + e.Message + "."
+	case e.Status == 403:
+		return "Spotify refused (" + e.Message + "). In Development mode an app serves only its owner and the people added to it under User Management in Spotify's dashboard, and the owner needs Premium."
+	case e.Status == 429:
+		return "Spotify asks Aurelia to slow down for a while. Try again in a minute."
+	case e.Status >= 500:
+		return "Spotify had a problem of its own (" + strconv.Itoa(e.Status) + "). Try again in a moment."
+	}
+	return "Spotify answered " + strconv.Itoa(e.Status) + ": " + e.Message + "."
 }

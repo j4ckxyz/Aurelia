@@ -129,8 +129,9 @@ func tileRow(c *ui.Context, n, cols int, build func(i int)) {
 // playAlbum plays an album from its first song, or shuffled.
 func (a *App) playAlbum(al *library.Album, shuffled bool) {
 	songs := a.lib.AlbumSongs(al.ID)
-	if len(songs) == 0 {
-		// The library's songs are still coming: ask for this album's.
+	if len(songs) == 0 || al.Partial {
+		// The library's songs are still coming, or the album is known
+		// only in part: ask for its songs.
 		a.fetchAlbumSongs(al.ID, func(songs []*library.Song) {
 			if shuffled {
 				a.player.playShuffled(songs)
