@@ -56,6 +56,9 @@ type Server struct {
 type Playlist struct {
 	spotify.Playlist
 	Tracks []string // the IDs of its songs
+	// Open lists the songs of a playlist of another's, as Spotify does for
+	// some.
+	Open bool
 }
 
 // New starts a made-up Spotify with a small library and points the
@@ -123,7 +126,8 @@ func (s *Server) fill() {
 	s.Liked = []spotify.SavedTrack{{AddedAt: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), Track: s.Track("25-1")}, {AddedAt: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), Track: s.Track("divide-4")}}
 	own := &Playlist{Playlist: spotify.Playlist{ID: "road", Name: "Road trip", URI: "spotify:playlist:road", Owner: s.User, Images: img("road"), SnapshotID: "1"}, Tracks: []string{"divide-2", "25-1", "lemonade-3"}}
 	other := &Playlist{Playlist: spotify.Playlist{ID: "hits", Name: "Today's Hits", URI: "spotify:playlist:hits", Owner: spotify.User{ID: "spotify", DisplayName: "Spotify"}, Images: img("hits")}, Tracks: []string{"25-2", "divide-1"}}
-	s.Playlists = []*Playlist{own, other}
+	open := &Playlist{Playlist: spotify.Playlist{ID: "chill", Name: "Calm Evening", URI: "spotify:playlist:chill", Owner: spotify.User{ID: "friend", DisplayName: "A friend"}, Images: img("chill")}, Tracks: []string{"lemonade-1", "25-2"}, Open: true}
+	s.Playlists = []*Playlist{own, other, open}
 	s.Recent = []spotify.PlayHistory{
 		{Track: s.Track("25-2"), PlayedAt: time.Now().Add(-time.Hour), Context: &spotify.Context{Type: "album", URI: "spotify:album:25"}},
 		{Track: s.Track("lemonade-3"), PlayedAt: time.Now().Add(-2 * time.Hour)},
@@ -282,7 +286,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case p == nil:
 			apiError(w, 404, "")
-		case p.Owner.ID != s.User.ID && !p.Collaborative:
+		case p.Owner.ID != s.User.ID && !p.Collaborative && !p.Open:
 			apiError(w, 403, "")
 		default:
 			var items []spotify.PlaylistItem
@@ -301,6 +305,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.json(w, al)
 	case r.Method == "GET" && strings.HasPrefix(path, "/artists/") && strings.HasSuffix(path, "/albums"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/artists/"), "/albums")
+		if n, _ := strconv.Atoi(q.Get("limit")); n > spotify.ArtistAlbumsLimit {
+			apiError(w, 400, "Invalid limit")
+			return
+		}
 		var list []spotify.Album
 		for _, al := range s.Albums {
 			if al.Artists[0].ID == id {

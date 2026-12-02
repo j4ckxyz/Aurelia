@@ -1043,12 +1043,12 @@ func (a *App) playlistPage(c *ui.Context, r *ui.Route) {
 		return
 	}
 	r.Title(pl.Name)
-	if pl.Followed {
+	key := "playlist:" + id
+	a.fetchPlaylist(id, nil)
+	if pl.Followed && a.spotty.closed[id] {
 		a.followedPlaylistPage(c, pl)
 		return
 	}
-	key := "playlist:" + id
-	a.fetchPlaylist(id, nil)
 	fetched, done := a.pages.fetched[key]
 	fromServer := done // the server's, whose songs move
 	if saved := a.downloads.playlists[id]; saved != nil && !done && (a.offline || a.pages.fetchErr[key] != "") {

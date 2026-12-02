@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestSpotifySignIn(t *testing.T) {
 	spotify.RedirectAddr = "127.0.0.1:0"
 	t.Cleanup(func() { spotify.RedirectAddr = old })
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1240, 800)
+	tt := ui.NewTester(a.view, 1240, 1600) // tall: the steps have pictures
 	click(t, tt, "Spotify")
 	wantTexts(t, tt, "Set up Spotify", "Start")
 	click(t, tt, "Start")
@@ -153,13 +154,23 @@ func TestSpotifyPages(t *testing.T) {
 	a.goTo("/playlist/road")
 	wait(t, a, "the playlist", func() bool { tt.Frame(); return tt.HasText("Castle on the Hill") })
 	wantTexts(t, tt, "Hello", "Formation", "3 songs, 10 min")
-	// One they follow plays whole: Spotify does not tell its songs.
+	// One they follow, whose songs Spotify will not list, plays whole.
 	a.goTo("/playlist/hits")
-	tt.Frame()
-	wantTexts(t, tt, "Today's Hits", "Spotify keeps this playlist's songs to itself", "Play", "Shuffle")
-	if s.Has("GET /v1/playlists/hits/items") {
-		t.Error("the songs of a playlist that is not the user's were asked for")
+	wait(t, a, "the refusal", func() bool {
+		tt.Frame()
+		return tt.HasText("Spotify keeps this playlist's songs to itself")
+	})
+	wantTexts(t, tt, "Today's Hits", "Play", "Shuffle")
+	// Another's that Spotify does list shows its songs, not to be changed.
+	a.goTo("/playlist/chill")
+	wait(t, a, "the followed playlist", func() bool { tt.Frame(); return tt.HasText("Pray You Catch Me") })
+	if err := tt.RightClick("Pray You Catch Me"); err != nil {
+		t.Fatal(err)
 	}
+	if strings.Contains(fmt.Sprint(tt.Menu()), "Remove from This Playlist") {
+		t.Errorf("a followed playlist can be changed: %q", tt.Menu())
+	}
+	tt.CloseMenu()
 	// An album known only by a liked song is read whole as it opens.
 	a.goTo("/album/25")
 	wait(t, a, "the album", func() bool { tt.Frame(); return !a.lib.Album("25").Partial })
@@ -228,7 +239,9 @@ func TestSpotifyPlayback(t *testing.T) {
 	})
 	// A playlist that Spotify does not tell the songs of plays whole.
 	step("context", `PUT /v1/me/player/play?device_id=dev-mac {"context_uri":"spotify:playlist:hits"`, func() {
-		a.playContext(spotify.PlaylistURI("hits"), false)
+		// Play from its menu: its songs are asked for, refused, and it
+		// plays whole.
+		a.playPlaylist(a.lib.Playlist("hits"), playNow)
 	})
 	a.pollSpotify()
 	wait(t, a, "the playlist's song", func() bool { c := a.player.current(); return c != nil && c.ID == "25-2" })
@@ -347,8 +360,8 @@ func TestSpotifyPlaylistChanges(t *testing.T) {
 	tt.Frame()
 	a.prompt.value = "Mix"
 	click(t, tt, "Create")
-	wait(t, a, "the new playlist", func() bool { return a.lib.Playlist("new2") != nil })
-	if !s.Has(`POST /v1/me/playlists {"name":"Mix","public":false}`) || !s.Has(`POST /v1/playlists/new2/items {"uris":["spotify:track:divide-3"]}`) {
+	wait(t, a, "the new playlist", func() bool { return a.lib.Playlist("new3") != nil })
+	if !s.Has(`POST /v1/me/playlists {"name":"Mix","public":false}`) || !s.Has(`POST /v1/playlists/new3/items {"uris":["spotify:track:divide-3"]}`) {
 		t.Errorf("requests %q", s.Requests)
 	}
 	// Taken out, moved, renamed, deleted.

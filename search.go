@@ -378,7 +378,7 @@ func (a *App) playTop(m library.Match) {
 	case m.Artist != nil:
 		a.player.play(a.artistSongs(m.Artist.ID), 0)
 	case m.Playlist != nil:
-		a.fetchPlaylist(m.Playlist.ID, func(songs []*library.Song) { a.player.play(songs, 0) })
+		a.playPlaylist(m.Playlist, playNow)
 	}
 }
 

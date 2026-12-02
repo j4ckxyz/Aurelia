@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +41,8 @@ type spotState struct {
 	fetching  bool
 	fetchedAt time.Time
 	seeking   bool // looking for a device to play on
+	// closed holds the playlists whose songs Spotify does not list.
+	closed map[string]bool
 	// shuffleAfter turns Spotify's shuffle on (1) or off (-1) once the
 	// next play begins.
 	shuffleAfter int
@@ -248,19 +251,20 @@ func (a *App) spotifyAlbumSongs(id string, then func([]*library.Song)) {
 // Spotify does not tell those of others' playlists, which only play
 // whole (playContext).
 func (a *App) spotifyPlaylistSongs(id string, then func([]*library.Song)) {
-	if pl := a.lib.Playlist(id); pl != nil && pl.Followed {
-		if then != nil {
-			then(nil)
-		}
-		return
-	}
-	adopted := false
+	adopted, refused := false, false
 	a.fetch("playlist:"+id, func(ctx context.Context) ([]*library.Song, error) {
 		sc := a.spotNow()
 		if sc == nil {
 			return nil, spotify.ErrUnauthorized
 		}
 		items, err := sc.PlaylistItems(ctx, id)
+		var se *spotify.Error
+		if errors.As(err, &se) && se.Status == http.StatusForbidden {
+			// Spotify lists the songs of the user's own playlists, and of
+			// some others': this one it plays only whole.
+			refused = true
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -274,6 +278,12 @@ func (a *App) spotifyPlaylistSongs(id string, then func([]*library.Song)) {
 		}
 		return out, nil
 	}, func(songs []*library.Song) {
+		if refused {
+			if a.spotty.closed == nil {
+				a.spotty.closed = map[string]bool{}
+			}
+			a.spotty.closed[id] = true
+		}
 		if !adopted {
 			// The songs the library lacks come to be known, so that they
 			// show as they play. The page shows the library's own.
@@ -310,7 +320,7 @@ func (a *App) spotifyArtist(id string) {
 			a.update(func() { delete(st.artists, id) })
 			return
 		}
-		albums, _ := sc.ArtistAlbums(ctx, id, 100)
+		albums, _ := sc.ArtistAlbums(ctx, id, 50)
 		a.update(func() {
 			a.lib.AddArtists([]library.Artist{library.SpotifyArtist(ar)})
 			list := make([]library.Album, 0, len(albums))

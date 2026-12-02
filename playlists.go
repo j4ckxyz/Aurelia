@@ -628,6 +628,16 @@ func (a *App) playPlaylist(pl *library.Playlist, how int) {
 	name := pl.Name
 	a.fetchPlaylist(pl.ID, func(fetched []*library.Song) {
 		songs := a.librarySongs(fetched)
+		if len(songs) == 0 && a.spotty.closed[pl.ID] {
+			// Spotify plays it, as it does not tell its songs.
+			switch how {
+			case playNow, playShuffled:
+				a.playContext(spotify.PlaylistURI(pl.ID), how == playShuffled)
+			default:
+				a.toast("Spotify does not list the songs of " + name + ": it can only be played whole")
+			}
+			return
+		}
 		if len(songs) == 0 {
 			a.toast(name + " is empty")
 			return

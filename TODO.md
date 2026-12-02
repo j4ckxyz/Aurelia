@@ -361,8 +361,26 @@ device and downloads do not apply to it, and the app hides them.
 
 Everything below is written and passes tests against a fake Spotify
 (`internal/spotify/spotifytest`), with vet and the race detector clean.
-**None of it has been tried against the real Spotify yet**, so nothing
-moves to Done until it has.
+
+On 2026-12-02 the parts that speak to Spotify were tried against the
+real one, with the user's Premium account and an app of their own, by
+tests run by hand (not committed):
+
+- Signing in through the browser, with the code exchanged for tokens.
+- Reading the whole library as the app does: about 2.7 seconds and 1 MB
+  for a library of a few hundred albums and a couple of thousand songs.
+- Saving and removing a song, an album and an artist, each put back
+  after.
+- A playlist made, added to, reordered, taken from, added to at a
+  place, renamed and deleted, in the right order each time.
+- Playing on a device at volume 0: from a chosen song, pause, resume,
+  seek, next, previous, shuffle, repeat, the queue, and an album from
+  its second song.
+
+That found and fixed two things the fake had right and Spotify did not:
+an artist's albums come at most 10 at a time, and Spotify does list the
+songs of some playlists the user follows. The app itself has not yet
+been run with the real account, so nothing moves to Done until it has.
 
 - [ ] Setting up: Jellyfin or Spotify chosen on the first page; for
       Spotify, numbered steps: what is needed, then the dashboard opened
@@ -370,16 +388,17 @@ moves to Done until it has.
       copy, the client ID pasted back (checked), and signing in through
       the browser (PKCE: no client secret). *(each step drawn and
       checked in a test render)*
-  - [ ] Screenshots for the steps, from the user, blurred, in
-        `assets/spotify-setup/step-1..3.png`: the app shows them once
-        they are there.
+  - [x] Screenshots for the steps, from the user, blurred and cropped,
+        in `assets/spotify-setup/step-1..3.jpg`. *(2026-12-02; seen in
+        a test render of the steps)*
 - [ ] The library: saved albums, followed artists, liked songs (their
       albums known in part), playlists (own and followed), recently
       played, and top songs and artists for Home and the page of what
       is played most.
-- [ ] Pages: album, artist, playlist (a followed playlist plays as
-      Spotify's own, as the API no longer lists its songs), search with
-      Spotify's catalogue under the library's results.
+- [ ] Pages: album, artist, playlist (a followed playlist shows its
+      songs where Spotify lists them, and otherwise plays whole, as
+      Spotify's own), search with Spotify's catalogue under the
+      library's results.
 - [ ] Favorites (hearts save to and remove from Spotify), and playlists
       made, renamed, deleted, added to (asking first about songs in them
       already), taken from (with Undo) and reordered (Move Up and Down,
@@ -393,7 +412,8 @@ moves to Done until it has.
       followed.
 - [ ] Settings: the account, signing out, and the playback card that
       says why the audio settings do not apply.
-- [ ] Tried with a real Premium account, in the app.
+- [ ] Tried with a real Premium account, in the app. *(the API calls
+      underneath were, on 2026-12-02: see above)*
 
 ### YouTube Music, looked into on 2026-12-02
 

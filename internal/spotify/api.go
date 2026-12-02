@@ -121,11 +121,15 @@ func (c *Client) Artist(ctx context.Context, id string) (*Artist, error) {
 	return &a, nil
 }
 
+// ArtistAlbumsLimit is the most of an artist's albums Spotify gives at
+// once: more is refused.
+const ArtistAlbumsLimit = 10
+
 // ArtistAlbums reads an artist's albums and singles, without their
-// tracks, up to max.
+// tracks, up to most.
 func (c *Client) ArtistAlbums(ctx context.Context, id string, most int) ([]Album, error) {
 	var all []Album
-	q := url.Values{"include_groups": {"album,single,compilation"}, "limit": {"50"}}
+	q := url.Values{"include_groups": {"album,single,compilation"}, "limit": {strconv.Itoa(ArtistAlbumsLimit)}}
 	path := "/artists/" + url.PathEscape(id) + "/albums"
 	for len(all) < most {
 		var p Paging[Album]

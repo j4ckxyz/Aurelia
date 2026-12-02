@@ -52,7 +52,7 @@ func TestSyncSpotify(t *testing.T) {
 	if ad := l.Artist("adele"); ad == nil {
 		t.Errorf("Adele: %+v", ad)
 	}
-	if len(l.Playlists) != 2 || l.Playlist("road").Followed || !l.Playlist("hits").Followed || l.Playlist("road").Songs != 3 {
+	if len(l.Playlists) != 3 || l.Playlist("road").Followed || !l.Playlist("hits").Followed || !l.Playlist("chill").Followed || l.Playlist("road").Songs != 3 {
 		t.Errorf("playlists: %+v", l.Playlists)
 	}
 	// Played lately: Send My Love, beyond the library, an hour ago.

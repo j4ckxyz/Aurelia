@@ -112,7 +112,7 @@ func TestLibraryReads(t *testing.T) {
 		t.Errorf("artists: %v %+v", err, ar)
 	}
 	pls, err := c.Playlists(ctx)
-	if err != nil || len(pls) != 2 || pls[0].Count() != 3 {
+	if err != nil || len(pls) != 3 || pls[0].Count() != 3 {
 		t.Fatalf("playlists: %v %+v", err, pls)
 	}
 	if items, err := c.PlaylistItems(ctx, "road"); err != nil || len(items) != 3 || items[0].Song() == nil {
