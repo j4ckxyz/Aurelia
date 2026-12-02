@@ -43,7 +43,7 @@ func (a *App) loginPage(c *ui.Context) {
 				})
 				ui.Text(c, "Aurelia").FontSize(26).FontWeight(800).Margin(10, 0, 0)
 				if f.spotify {
-					ui.Text(c, "Sign in to Spotify").TextColor(p.muted)
+					ui.Text(c, "Sign in to Spotify (beta)").TextColor(p.muted)
 				} else {
 					ui.Text(c, "Sign in to your Jellyfin server").TextColor(p.muted)
 				}
@@ -154,10 +154,15 @@ func (a *App) serviceChoice(c *ui.Context) {
 				b.Background(p.hover)
 			}
 			b.Children(func() {
-				t := ui.Text(c, choice.name).FontWeight(600)
-				if !on {
-					t.TextColor(p.muted)
-				}
+				ui.Row(c).Gap(6).Children(func() {
+					t := ui.Text(c, choice.name).FontWeight(600)
+					if !on {
+						t.TextColor(p.muted)
+					}
+					if choice.spotify {
+						a.betaTag(c) // Jellyfin is what Aurelia is made for
+					}
+				})
 			})
 			if b.Clicked() && !on {
 				f.spotify, f.err = choice.spotify, ""
@@ -257,6 +262,10 @@ func (a *App) spotifyForm(c *ui.Context) {
 	switch f.step {
 	case stepNeeds:
 		title(0, "Set up Spotify")
+		ui.Row(c).Gap(10).AlignItems(ui.Start).Padding(10, 12).Radius(p.radius).Background(p.accent.Alpha(0.10)).Children(func() {
+			ui.Icon(c, icon("info")).Size(16, 16).TextColor(p.accent).Margin(2, 0, 0).Shrink(0)
+			ui.Text(c, spotifyBeta).LineHeight(1.45).Grow(1).MinWidth(0)
+		})
 		para("Spotify lets players like Aurelia in through an app of your own, made on its developer site. It's free, takes about two minutes, and is done once.")
 		for _, need := range []struct{ glyph, text string }{
 			{"circle-check", "Spotify Premium: Spotify lets apps choose what plays for Premium accounts only."},
@@ -377,3 +386,6 @@ func (a *App) setupShot(c *ui.Context, n int) {
 	const width = 460
 	ui.Image(c.Key(fmt.Sprint("shot-", n)), bmp).Width(width).Height(width*float32(h)/float32(w)).Fit(ui.Contain).Radius(a.pal.radius).Border(1, a.pal.border)
 }
+
+// spotifyBeta says what Spotify's beta means, where it is chosen.
+const spotifyBeta = "Spotify support is in beta. Aurelia is made for Jellyfin, and Jellyfin is what it recommends. With Spotify, Spotify's own app or a speaker plays the music; Aurelia's sound settings, downloads and Jams don't apply, and some things may not work as they should yet."

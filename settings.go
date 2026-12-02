@@ -395,7 +395,7 @@ func (a *App) settingsPage(c *ui.Context) {
 			a.settingsHead(c, "Account")
 			a.card(c, func() {
 				if s := a.settings.Spotify; s != nil {
-					a.setting(c, s.UserName, "Spotify, through your app "+s.ClientID[:min(6, len(s.ClientID))]+"…", func() {
+					a.setting(c, s.UserName, "Spotify (beta), through your app "+s.ClientID[:min(6, len(s.ClientID))]+"…", func() {
 						if a.pillButton(c, "log-out", "Sign out", false).Clicked() {
 							a.signOut()
 						}
@@ -420,7 +420,7 @@ func (a *App) settingsPage(c *ui.Context) {
 
 			a.settingsHead(c, "About")
 			a.card(c, func() {
-				a.setting(c, "About Aurelia", "A native music player for Jellyfin and Spotify, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license. Aurelia is not affiliated with the Jellyfin project or with Spotify.", nil2)
+				a.setting(c, "About Aurelia", "A native music player for Jellyfin, and for Spotify in beta, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license. Aurelia is not affiliated with the Jellyfin project or with Spotify.", nil2)
 			})
 		})
 	})

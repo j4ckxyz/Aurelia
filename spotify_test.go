@@ -62,7 +62,7 @@ func TestSpotifySignIn(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1240, 1600) // tall: the steps have pictures
 	click(t, tt, "Spotify")
-	wantTexts(t, tt, "Set up Spotify", "Start")
+	wantTexts(t, tt, "Set up Spotify", "BETA", spotifyBeta, "Start")
 	click(t, tt, "Start")
 	wantTexts(t, tt, "Step 1 of 4", "Open Spotify's developer dashboard")
 	click(t, tt, "Open the dashboard")
