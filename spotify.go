@@ -170,7 +170,7 @@ func (a *App) runEnded() {
 		a.favGen++
 	}
 	next := p.following()
-	if next >= 0 && !a.spotifySong(p.queue[next]) {
+	if next >= 0 && !a.connectSong(p.queue[next]) {
 		p.failures = 0
 		p.playIndex(next) // and Spotify is paused
 		return
@@ -596,7 +596,7 @@ func (a *App) mirrorSpotify(state *spotify.PlaybackState, queue *spotify.Queue) 
 		return
 	}
 	if f == nil {
-		if cur := p.current(); cur != nil && !a.spotifySong(cur) {
+		if cur := p.current(); cur != nil && !a.connectSong(cur) {
 			return // a server's queue is here, which Spotify does not take
 		}
 		// Spotify plays elsewhere, begun there: it shows here.
@@ -947,6 +947,13 @@ func (a *App) spotifyPlayOn(d spotify.Device) {
 func (a *App) spotifyDeviceMenu(m *ui.Menu) {
 	f := a.player.far
 	a.refreshSpotifyDevices()
+	if a.settings.SpotifyHere {
+		// Aurelia plays Spotify's songs too.
+		if m.Item("This Computer").Checked(f == nil).Chosen() && f != nil {
+			a.spotifyToHere()
+		}
+		m.Separator()
+	}
 	shown := 0
 	for _, d := range a.spotty.devices {
 		if d.ID == "" || d.IsRestricted {

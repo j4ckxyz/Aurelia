@@ -28,7 +28,7 @@ type decoder interface {
 }
 
 // openDecoder returns the decoder of what f holds, told by its first
-// bytes: FLAC or MP3. hint is the number of frames per second of the
+// bytes: FLAC, Ogg Vorbis or MP3. hint is the number of frames per second of the
 // track's duration that the library knows, for files that do not say.
 func openDecoder(f *File, seconds float64) (decoder, error) {
 	head := make([]byte, 10)
@@ -49,6 +49,8 @@ func openDecoder(f *File, seconds float64) (decoder, error) {
 	switch {
 	case string(head[:4]) == "fLaC":
 		return newFLAC(f, skip, seconds)
+	case skip == 0 && string(head[:4]) == "OggS":
+		return newVorbis(f, seconds)
 	case skip > 0, head[0] == 0xff && head[1]&0xe0 == 0xe0:
 		return newMP3(f, seconds)
 	}

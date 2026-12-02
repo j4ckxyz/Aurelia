@@ -383,13 +383,26 @@ made for and recommends, and Spotify does not let it do everything:
   ID pasted back. No client secret is needed. An app of Spotify's
   Development Mode serves up to five people, added under User
   Management on its page.
-- **Spotify plays the music.** Spotify gives no other player the sound
-  of its songs, so Aurelia chooses and shows what plays while Spotify's
-  own app, on the computer or a phone, or a speaker, plays it, as
-  through Spotify Connect. Playing it inside Aurelia would take an
-  unofficial library, against Spotify's terms. So the equalizer,
-  crossfade, normalizing, spatial audio, the output device, downloads,
-  Jams, scrobbling and Start Radio are not there with Spotify.
+- **Spotify plays the music, unless you ask Aurelia to.** By default
+  Aurelia chooses and shows what plays while Spotify's own app, on the
+  computer or a phone, or a speaker, plays it, as through Spotify
+  Connect: the equalizer, crossfade, normalizing, spatial audio and the
+  output device are Spotify's then.
+- **Play Spotify in Aurelia (opt-in).** Settings ▸ Playback ▸ Play
+  Spotify in Aurelia makes Aurelia a Spotify player of its own, with
+  [go-librespot](https://github.com/devgianlu/go-librespot): it signs
+  in once more in the browser, and Spotify's songs then play through
+  Aurelia's engine like any other, with the equalizer, crossfade,
+  normalizing (from Spotify's loudness measure), spatial audio and the
+  output device, and mixed queues play through without handing over.
+  **Spotify's terms do not allow players other than its own, and
+  Spotify could suspend or close an account that uses one.** It is off
+  until you turn it on, and asks first. Songs are fetched as Spotify's
+  apps fetch them, at up to 320 kbit/s Ogg Vorbis, kept in the cache
+  encrypted as they came. They are not reported to Spotify's recently
+  played, and Aurelia does not show as a device in Spotify's apps.
+- Downloads, Jams, scrobbling and Start Radio are not there with
+  Spotify.
 - **What there is.** Home, with what you played lately and play most;
   your saved albums, followed artists, liked songs and playlists; album,
   artist and playlist pages; search of your library and of Spotify;
@@ -637,7 +650,8 @@ audio tests a file, and `AURELIA_TEST_DEVICE=1` plays it on the sound card.
 | `images.go` | pictures: in memory, on disk, and from the server |
 | `internal/jellyfin` | the server's API |
 | `internal/library` | the library in memory and on disk, and its search |
-| `internal/audio` | the download cache, the FLAC and MP3 decoders, the resampler and the engine that plays without gaps |
+| `internal/spotplay` | playing Spotify in Aurelia, when asked to: the sign-in as a player, and a song's file and key, with go-librespot |
+| `internal/audio` | the download cache, the FLAC, Ogg Vorbis and MP3 decoders, the resampler and the engine that plays without gaps |
 | `internal/theme` | the theme format, the built-in themes, and the importers |
 
 Where things are kept: settings, themes and the library's index in the
@@ -652,12 +666,17 @@ Built with [MyGo](https://github.com/egoist/mygo). Icons by
 [Lucide](https://lucide.dev); the Jellyfin and Spotify marks by
 [Simple Icons](https://simpleicons.org), CC0. Sound through
 [Oto](https://github.com/ebitengine/oto), FLAC by
-[mewkiz/flac](https://github.com/mewkiz/flac) and MP3 by
-[go-mp3](https://github.com/hajimehoshi/go-mp3). Their licenses are in
+[mewkiz/flac](https://github.com/mewkiz/flac), MP3 by
+[go-mp3](https://github.com/hajimehoshi/go-mp3) and Ogg Vorbis by
+[jfreymuth/oggvorbis](https://github.com/jfreymuth/oggvorbis). Spotify
+in Aurelia by [go-librespot](https://github.com/devgianlu/go-librespot).
+Their licenses are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Aurelia is not affiliated with the Jellyfin project or with Spotify.
 
 ## License
 
-[MIT](LICENSE).
+[GPL-3.0](LICENSE), from 0.12.0, as go-librespot, which Aurelia
+includes, is under it. Versions before 0.12.0 were released under the
+MIT license.

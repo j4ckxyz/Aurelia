@@ -1,8 +1,8 @@
 {
   "name": "Aurelia",
   "identifier": "dev.aurelia.app",
-  "version": "0.11.0",
-  "copyright": "Copyright (c) 2026 j4ckxyz. MIT License.",
+  "version": "0.12.0",
+  "copyright": "Copyright (c) 2026 j4ckxyz. GPL-3.0 License.",
   "out": "build",
   "macos": {
     "minimumSystemVersion": "13.0",

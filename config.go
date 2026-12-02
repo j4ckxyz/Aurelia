@@ -11,6 +11,7 @@ import (
 
 	"aurelia/internal/jellyfin"
 	"aurelia/internal/spotify"
+	"aurelia/internal/spotplay"
 	"aurelia/internal/theme"
 )
 
@@ -34,7 +35,11 @@ type Settings struct {
 	// SpotifyClientID is the app of the user's own that Spotify was
 	// signed in to through, kept for signing in again.
 	SpotifyClientID string `json:"spotifyClientId,omitempty"`
-	DeviceID        string `json:"deviceId"`
+	// SpotifyHere has Aurelia play Spotify's songs itself, signed in to
+	// Spotify as a player with SpotifyPlayer (spothere.go).
+	SpotifyHere   bool                  `json:"spotifyHere,omitempty"`
+	SpotifyPlayer *spotplay.Credentials `json:"spotifyPlayer,omitempty"`
+	DeviceID      string                `json:"deviceId"`
 	// Theme is the ID of a theme, or "auto" for Aurelia's own, light or
 	// dark as the system is.
 	Theme     string  `json:"theme"`

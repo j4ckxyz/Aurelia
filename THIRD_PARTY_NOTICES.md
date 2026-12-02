@@ -18,6 +18,10 @@ Jellyfin and Spotify are the trademarks of their owners.
 | Module | License |
 |---|---|
 | [github.com/egoist/mygo](https://github.com/egoist/mygo) | MIT |
+| [github.com/devgianlu/go-librespot](https://github.com/devgianlu/go-librespot) | GPL-3.0, which Aurelia is released under for it |
+| [github.com/devgianlu/shannon](https://github.com/devgianlu/shannon) | MIT |
+| [github.com/cenkalti/backoff/v4](https://github.com/cenkalti/backoff) | MIT |
+| [github.com/jfreymuth/oggvorbis](https://github.com/jfreymuth/oggvorbis) | MIT |
 | [github.com/coder/websocket](https://github.com/coder/websocket) | ISC |
 | [github.com/ebitengine/oto/v3](https://github.com/ebitengine/oto) | Apache-2.0, kept in `internal/oto` with changes: the choice of output device, and a list of them |
 | [github.com/ebitengine/purego](https://github.com/ebitengine/purego) | Apache-2.0 |
@@ -30,7 +34,8 @@ Jellyfin and Spotify are the trademarks of their owners.
 | [github.com/mewkiz/pkg](https://github.com/mewkiz/pkg) | Unlicense (public domain) |
 | [github.com/mewpkg/term](https://github.com/mewpkg/term) | Unlicense (public domain) |
 | [github.com/go-text/typesetting](https://github.com/go-text/typesetting) | BSD-3-Clause |
-| [golang.org/x/image](https://pkg.go.dev/golang.org/x/image), [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | BSD-3-Clause |
+| [golang.org/x/image](https://pkg.go.dev/golang.org/x/image), [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys), [golang.org/x/net](https://pkg.go.dev/golang.org/x/net), [golang.org/x/oauth2](https://pkg.go.dev/golang.org/x/oauth2), [golang.org/x/exp](https://pkg.go.dev/golang.org/x/exp) | BSD-3-Clause |
+| [google.golang.org/protobuf](https://pkg.go.dev/google.golang.org/protobuf) | BSD-3-Clause |
 
 ## Themes
 
