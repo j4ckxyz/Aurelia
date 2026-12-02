@@ -170,7 +170,7 @@ func (a *App) keepHouse() {
 			a.player.tickSleep(time.Now())
 			a.scrobbleTick(time.Now())
 			// What a device playing in this computer's place does.
-			if f := a.player.far; a.hasSpotify() && (f == nil || f.spot) {
+			if f := a.player.far; a.hasSpotify() && (f == nil && !a.settings.SpotifyHere || f.isSpotify()) {
 				a.spotifyTick()
 			} else if f != nil && time.Since(f.polledAt) >= farPoll {
 				a.pollFar()

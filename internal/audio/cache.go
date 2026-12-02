@@ -462,6 +462,7 @@ func safeKey(key string) string {
 type File struct {
 	e   *entry
 	off int64
+	xor func(p []byte, off int64)
 
 	// under e.mu
 	aborted bool
@@ -496,12 +497,20 @@ func (f *File) Read(p []byte) (int, error) {
 		p = p[:max]
 	}
 	n, err := e.f.ReadAt(p, f.off)
+	if f.xor != nil && n > 0 {
+		f.xor(p[:n], f.off)
+	}
 	f.off += int64(n)
 	if err == io.EOF && n > 0 {
 		err = nil
 	}
 	return n, err
 }
+
+// Decrypt makes Read undo a stream cipher the file is kept in: xor is
+// given what was read and where in the file it begins. The cache keeps
+// the file as it was downloaded.
+func (f *File) Decrypt(xor func(p []byte, off int64)) { f.xor = xor }
 
 // Seek moves the place of the next Read. Seeking from the end waits for
 // the size of the file, which a transcoded one has only once whole.

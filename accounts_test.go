@@ -12,6 +12,7 @@ import (
 	"aurelia/internal/audio"
 	"aurelia/internal/library"
 	"aurelia/internal/spotify/spotifytest"
+	"aurelia/internal/spotplay"
 )
 
 // useAccount signs a in to an account, as a test has it: without reading
@@ -215,5 +216,62 @@ func TestAccountsMigrate(t *testing.T) {
 	a := newApp(d, true)
 	if len(a.accounts()) != 2 || a.accounts()[0].jf == nil || a.accounts()[1].sp == nil || a.accounts()[1].slot != 1 {
 		t.Errorf("signed in to %d accounts", len(a.accounts()))
+	}
+}
+
+// With Spotify played in Aurelia, Spotify's songs play through the
+// engine as a server's do, and Spotify's devices are not asked to.
+func TestSpotifyPlaysHere(t *testing.T) {
+	a, s := mixedApp(t)
+	a.settings.SpotifyHere = true
+	p := a.player
+	q := []*library.Song{a.lib.Song("s1"), a.lib.Song("divide-1"), a.lib.Song("divide-2"), a.lib.Song("s2")}
+	p.play(q, 1)
+	if p.far != nil || p.current().ID != "divide-1" {
+		t.Fatalf("playing %s, far %+v", p.current().ID, p.far)
+	}
+	if tr := p.trackOf(p.current()); tr.ID != "divide-1" || tr.Open == nil {
+		t.Fatal("Spotify's song is no track of the engine's")
+	}
+	if p.mixed() || a.connectSong(p.current()) {
+		t.Error("the queue is handed to Spotify")
+	}
+	// It ends, and the next plays here too, and the server's after it.
+	p.onEvent(audio.Event{Kind: audio.Ended, TrackID: "divide-1"})
+	if p.far != nil || p.current().ID != "divide-2" {
+		t.Fatalf("after the first, playing %s, far %+v", p.current().ID, p.far)
+	}
+	p.onEvent(audio.Event{Kind: audio.Ended, TrackID: "divide-2"})
+	if p.far != nil || p.current().ID != "s2" {
+		t.Fatalf("after Spotify's songs, playing %s", p.current().ID)
+	}
+	if s.Has("PUT /v1/me/player/play") {
+		t.Error("Spotify was asked to play")
+	}
+	// Spotify's songs alone are not given to Spotify either.
+	p.play([]*library.Song{a.lib.Song("divide-1"), a.lib.Song("divide-2")}, 0)
+	if p.far != nil || s.Has("PUT /v1/me/player/play") {
+		t.Error("a queue of Spotify's songs went to Spotify")
+	}
+	// Turned off, they go to Spotify again.
+	a.setSpotHere(false)
+	if !a.connectSong(a.lib.Song("divide-1")) {
+		t.Error("turned off, Spotify's songs still play here")
+	}
+}
+
+// The credentials of the player are kept, and forgotten with the
+// account.
+func TestSpotifyHereSignedOut(t *testing.T) {
+	a, _ := mixedApp(t)
+	a.settings.SpotifyHere = true
+	a.settings.SpotifyPlayer = &spotplay.Credentials{Username: "u", Data: []byte{1}, DeviceID: spotplay.NewDeviceID()}
+	for _, ac := range a.accounts() {
+		if ac.sp != nil {
+			a.removeAccount(ac)
+		}
+	}
+	if a.settings.SpotifyHere || a.settings.SpotifyPlayer != nil {
+		t.Error("signed out of Spotify, its player's sign-in is kept")
 	}
 }

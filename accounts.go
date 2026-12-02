@@ -411,6 +411,7 @@ func (a *App) removeAccount(ac *account) {
 	a.setAccounts(list)
 	a.saveSettings()
 	if ac.sp != nil {
+		a.spotHereStop()
 		a.spotty = spotState{services: a.spotty.services}
 		if a.player.far.isSpotify() {
 			a.player.far = nil

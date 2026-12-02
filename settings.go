@@ -140,7 +140,10 @@ func (a *App) settingsPage(c *ui.Context) {
 			}
 
 			a.settingsHead(c, "Playback")
-			if a.isSpotify() {
+			if a.hasSpotify() {
+				a.spotHereCard(c)
+			}
+			if a.isSpotify() && !a.settings.SpotifyHere {
 				a.spotifyPlaybackCard(c)
 			} else {
 				a.card(c, func() {
@@ -175,17 +178,19 @@ func (a *App) settingsPage(c *ui.Context) {
 							}
 						})
 					}
-					a.setting(c, "Streaming quality", "Original plays files as they are. Lower rates have the server convert to MP3, for slow or metered connections.", func() {
-						q := qualities[indexOf(qualityRates, a.settings.MaxBitrate)]
-						if ui.Select(c.Key("quality"), &q, qualities).Width(150).Changed() {
-							for i, name := range qualities {
-								if name == q {
-									a.settings.MaxBitrate = qualityRates[i]
+					if a.hasJellyfin() {
+						a.setting(c, "Streaming quality", "Original plays files as they are. Lower rates have the server convert to MP3, for slow or metered connections.", func() {
+							q := qualities[indexOf(qualityRates, a.settings.MaxBitrate)]
+							if ui.Select(c.Key("quality"), &q, qualities).Width(150).Changed() {
+								for i, name := range qualities {
+									if name == q {
+										a.settings.MaxBitrate = qualityRates[i]
+									}
 								}
+								a.saveSettings()
 							}
-							a.saveSettings()
-						}
-					})
+						})
+					}
 					a.setting(c, "Crossfade", "The end of a song and the start of the next are heard together. Songs that follow each other on an album are not faded into, as albums are meant to be heard.", func() {
 						at := crossfadeName(a.settings.CrossfadeSecs)
 						if ui.Select(c.Key("crossfade"), &at, crossfadeNames()).Width(150).Label("Crossfade").Changed() {
@@ -405,7 +410,7 @@ func (a *App) settingsPage(c *ui.Context) {
 
 			a.settingsHead(c, "About")
 			a.card(c, func() {
-				a.setting(c, "About Aurelia", "A native music player for Jellyfin, and for Spotify in beta, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license; the Jellyfin and Spotify marks by Simple Icons, CC0. Aurelia is not affiliated with the Jellyfin project or with Spotify.", nil2)
+				a.setting(c, "About Aurelia", "A native music player for Jellyfin, and for Spotify in beta, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license; the Jellyfin and Spotify marks by Simple Icons, CC0. Spotify in Aurelia by go-librespot. Aurelia is free software under the GPL-3.0, and is not affiliated with the Jellyfin project or with Spotify.", nil2)
 			})
 		})
 	})

@@ -89,6 +89,8 @@ type App struct {
 	// spotty is what is known of the user's Spotify beyond the library
 	// (spotify.go).
 	spotty spotState
+	// here plays Spotify's songs in Aurelia, when asked to (spothere.go).
+	here spotHere
 
 	lib    *library.Library
 	libGen int // counts the libraries shown, for what is derived of them
@@ -276,6 +278,7 @@ func (a *App) start() {
 		a.listen() // for the orders of other devices
 		if a.hasSpotify() {
 			a.spotifyStart()
+			a.spotHereConnect()
 		}
 		// And again now and then, for what is added while the app runs.
 		go func() {

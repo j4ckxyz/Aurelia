@@ -1,5 +1,22 @@
 # Changes
 
+## 0.12.0
+
+- Play Spotify in Aurelia, opt-in: Settings ▸ Playback ▸ Play Spotify
+  in Aurelia makes Aurelia a Spotify player of its own, with
+  go-librespot, so Spotify's songs play through Aurelia's engine with
+  the equalizer, crossfade, normalizing, spatial audio and the output
+  device, and mixed queues play straight through. Spotify's terms do not
+  allow this, and Spotify could suspend or close an account that does
+  it: it is off unless you turn it on, and asks first. Signing in once
+  more in the browser is needed. Without it, Spotify plays on its own
+  devices, as before.
+- With it on, the device menu of Spotify's songs has This Computer, and
+  Play here takes back what a Spotify device plays.
+- Ogg Vorbis files play, a server's too.
+- Aurelia is now under the GPL-3.0, as go-librespot is. Versions before
+  0.12.0 were released under the MIT license.
+
 ## 0.11.0
 
 - More than one account: Settings ▸ Accounts adds Jellyfin servers,

@@ -201,6 +201,10 @@ func (p *player) farPlay(at time.Duration) {
 func (a *App) playHere(resume bool) {
 	p := a.player
 	f := p.far
+	if f.isSpotify() && a.settings.SpotifyHere {
+		a.spotifyToHere()
+		return
+	}
 	if f == nil || f.spot {
 		return // Spotify plays on its own devices only
 	}
@@ -467,7 +471,7 @@ func (a *App) farStrip(c *ui.Context) {
 	ui.Row(c).Height(farStripH).Shrink(0).Padding(0, 16).Gap(8).Justify(ui.Center).Background(p.accent).Children(func() {
 		ui.Icon(c, icon("monitor-speaker")).Size(14, 14).TextColor(p.onAcc)
 		ui.Text(c, "Playing on "+f.dev.Title()).FontSize(12).FontWeight(600).TextColor(p.onAcc).SingleLine()
-		if f.spot {
+		if f.spot && !a.settings.SpotifyHere {
 			return // Spotify plays on its own devices only
 		}
 		b := ui.ButtonBase(c).Height(20).Padding(0, 9).Radius(10).Margin(0, 0, 0, 6).Background(p.onAcc.Alpha(0.16)).Cursor(ui.CursorPointer).Label("Play here")

@@ -168,7 +168,7 @@ func (p *player) state() audio.State {
 func (p *player) mixed() bool {
 	var spot, other bool
 	for _, s := range p.queue {
-		if p.app.spotifySong(s) {
+		if p.app.connectSong(s) {
 			spot = true
 		} else {
 			other = true
@@ -184,10 +184,10 @@ func (p *player) mixed() bool {
 // starts and ends in the queue.
 func (p *player) spotRun(i int) (lo, hi int) {
 	lo, hi = i, i+1
-	for lo > 0 && p.app.spotifySong(p.queue[lo-1]) {
+	for lo > 0 && p.app.connectSong(p.queue[lo-1]) {
 		lo--
 	}
-	for hi < len(p.queue) && p.app.spotifySong(p.queue[hi]) {
+	for hi < len(p.queue) && p.app.connectSong(p.queue[hi]) {
 		hi++
 	}
 	return lo, hi
@@ -205,6 +205,9 @@ func (p *player) trackOf(s *library.Song) *audio.Track {
 	if open := app.jamOpener(s); open != nil {
 		// A song of another's server, in a Jam.
 		return &audio.Track{ID: id, Duration: s.Duration(), GainDB: s.GainDB, Groove: app.grooveOf(s), Open: open}
+	}
+	if app.spotifySong(s) {
+		return p.spotTrack(s) // Spotify's, which Aurelia plays itself
 	}
 	key := ""
 	if ac := app.songAccount(s); ac != nil {
@@ -258,7 +261,7 @@ func (p *player) play(songs []*library.Song, start int) {
 	if p.app.settings.Shuffle {
 		p.app.settings.Shuffle = false
 		p.app.saveSettings()
-		if p.app.allSpotify(songs) {
+		if p.app.allConnect(songs) {
 			p.app.spotty.shuffleAfter = -1 // and Spotify's own
 		}
 	}
@@ -311,7 +314,7 @@ func (p *player) playShuffled(songs []*library.Song) {
 	p.app.saveSettings()
 	p.unshuffled, p.added, p.playNexts = slices.Clone(songs), 0, 0
 	p.queue = slices.Clone(songs)
-	if p.app.allSpotify(songs) {
+	if p.app.allConnect(songs) {
 		// From any song, with Spotify's own shuffle on after it.
 		p.app.spotty.shuffleAfter = 1
 		p.failures = 0
@@ -332,7 +335,7 @@ func (p *player) playIndex(i int) {
 	if i < 0 || i >= len(p.queue) {
 		return
 	}
-	spot := p.app.spotifySong(p.queue[i])
+	spot := p.app.connectSong(p.queue[i])
 	if f := p.far; f.isSpotify() && !spot {
 		// A song Spotify does not have, after Spotify's: it plays here.
 		p.app.handBack()
@@ -522,7 +525,7 @@ func (p *player) armNext() {
 		p.engine.SetNext(nil)
 		return
 	}
-	if p.app.spotifySong(p.queue[i]) {
+	if p.app.connectSong(p.queue[i]) {
 		// Spotify plays it, not the engine.
 		p.next, p.nextIndex = nil, -1
 		p.engine.SetNext(nil)
@@ -613,7 +616,7 @@ func (p *player) toggle() {
 		p.app.askJam(jam.Ask{Op: op})
 		return
 	}
-	if p.far == nil && p.app.spotifySong(p.current()) {
+	if p.far == nil && p.app.connectSong(p.current()) {
 		at := p.state().Position
 		if p.finished {
 			p.index, at = 0, 0
