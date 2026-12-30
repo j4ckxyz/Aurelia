@@ -1,5 +1,7 @@
 # Aurelia
 
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/aurelia)
+
 A fast, native music player for [Jellyfin](https://jellyfin.org), for macOS,
 Windows and Linux.
 
