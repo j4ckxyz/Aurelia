@@ -33,8 +33,9 @@ for, and what it recommends.
 ![Sharing an album as a picture](docs/share.png)
 
 The screenshots show a library made up for them, with pictures drawn by
-`screenshots_test.go`: `AURELIA_SCREENSHOTS=docs go test -run Screenshots .`
-draws them again.
+`internal/app/screenshots_test.go`:
+`AURELIA_SCREENSHOTS=$PWD/docs go test -run Screenshots ./internal/app` draws
+them again.
 
 ## Install
 
@@ -626,9 +627,13 @@ number in `CHANGELOG.md`, pushed to `main`, is released by
 installers, and the updates that installed copies fetch, signed with the
 key in the repository's `MYGO_UPDATER_PRIVATE_KEY` secret. Installed apps
 take only updates signed with that key: keep a copy of it somewhere safe.
-Three workflows check what a release is for on a real macOS, Windows and
-Linux: the tests, the install commands above against the latest release,
-and an installed copy replacing itself with a newer one.
+
+Nothing else that is pushed starts a workflow. A release is checked on a
+real macOS, Windows and Linux: it is published only when the tests pass and
+an installed copy replaces itself with a newer one, and the install commands
+above are then tried against it. If something fails, push the fix to `main`
+and run the Release workflow from the Actions tab. The tests can be run for
+any branch at any time: `gh workflow run ci.yml --ref <branch>`.
 
 Some tests need more than the code: `JELLYFIN_URL` and the rest make the
 library's tests read a real server, `AURELIA_TEST_FLAC=song.flac` gives the
@@ -638,23 +643,43 @@ audio tests a file, and `AURELIA_TEST_DEVICE=1` plays it on the sound card.
 
 | | |
 |---|---|
-| `main.go`, `app.go` | the app, its window and menus; signing in and reading the library |
-| `view.go`, `pages.go`, `widgets.go`, `playerbar.go`, `search.go`, `settings.go`, `themeeditor.go`, `login.go` | the interface |
-| `player.go` | the queue: order, shuffle, repeat, and what the server is told |
-| `downloads.go` | what is kept for offline |
-| `update.go` | the app's own updates |
-| `proxy.go` | the proxy the app reaches the network through, and the one transport everything uses |
-| `keys.go` | the keyboard: one table of commands for the window, the menu bar and the page of shortcuts |
-| `remote.go` | playing on another device, and taking the orders of one |
-| `stage.go`, `spin.go` | the record: the cover turned by the app, the lyrics sliding up |
-| `tools/aurelia-proxy` | a proxy to run on a machine of your own, for this app only |
-| `nowplaying_darwin.go`, `nowplaying_linux.go`, `nowplaying_windows.go` | what plays, told to the system: Now Playing, MPRIS, and the System Media Transport Controls |
-| `images.go` | pictures: in memory, on disk, and from the server |
+| `main.go` | starts the app, which is in `internal/app` |
+| `internal/app` | the app itself, in the files below: one package, as every part of it is of the one `App` |
+| `internal/network` | the proxy the app reaches the network through, the one transport everything uses, and how its errors are told |
+| `internal/images` | pictures: in memory, on disk, and from the server |
+| `internal/turntable` | the record of the full screen, turned by the app |
+| `internal/lrclib`, `internal/listenbrainz` | lyrics from LRCLIB; telling ListenBrainz what was heard |
+| `internal/jam`, `internal/tailnet` | listening together: the network's side of Jams, and Tailscale |
 | `internal/jellyfin` | the server's API |
 | `internal/library` | the library in memory and on disk, and its search |
+| `internal/spotify` | Spotify's Web API and its sign-in |
 | `internal/spotplay` | playing Spotify in Aurelia, when asked to: the sign-in as a player, and a song's file and key, with go-librespot |
 | `internal/audio` | the download cache, the FLAC, Ogg Vorbis and MP3 decoders, the resampler and the engine that plays without gaps |
+| `internal/oto` | the sound card of each system |
 | `internal/theme` | the theme format, the built-in themes, and the importers |
+| `internal/winrt` | the IDs of the Windows Runtime's interfaces |
+| `assets` | the icons, built into the app |
+| `relay` | the relay Jams go through between networks, a program of its own for a server |
+| `tools/aurelia-proxy` | a proxy to run on a machine of your own, for this app only |
+| `tools/mkicon`, `tools/update-test.sh` | the app's icon, drawn; the test of its updates |
+
+And in `internal/app`, where files that belong together start alike:
+
+| | |
+|---|---|
+| `run.go`, `app.go`, `config.go` | the app, its window and menus; signing in and reading the library; what is kept of it |
+| `view.go`, `pages.go`, `home.go`, `browse.go`, `search.go`, `playlists.go`, `player_bar.go`, `widgets.go`, `style.go` | the interface |
+| `settings.go`, `settings_*.go`, `equalizer.go`, `theme_editor.go` | the settings |
+| `login.go`, `accounts.go`, `accounts_view.go` | signing in, and more than one account |
+| `player.go` | the queue: order, shuffle, repeat, and what the server is told |
+| `stage.go` | the full screen: the record turning, the lyrics sliding up |
+| `spotify.go`, `spotify_*.go` | Spotify: its library, its devices, and playing it in Aurelia |
+| `jam.go`, `jam_view.go`, `tailnet.go`, `tailnet_view.go` | Jams, and Jams over Tailscale |
+| `remote.go` | playing on another device, and taking the orders of one |
+| `downloads.go` | what is kept for offline |
+| `keys.go` | the keyboard: one table of commands for the window, the menu bar and the page of shortcuts |
+| `nowplaying_*.go`, `desktop.go`, `native.go` | the system: what plays, told to Now Playing, MPRIS and the System Media Transport Controls; the tray and notifications |
+| `update.go` | the app's own updates |
 
 Where things are kept: settings, themes and the library's index in the
 app's data directory (`~/Library/Application Support/Aurelia`,

@@ -1,5 +1,7 @@
 /build/
 /.mygo/
+/aurelia
+/aurelia.exe
 mygo_windows_*.syso
 .env
 .DS_Store
