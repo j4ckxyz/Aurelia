@@ -51,6 +51,12 @@ type context struct {
 	switching sync.Mutex
 	backendMu sync.Mutex
 
+	// deviceID is the device asked for, and lost counts the times in a row
+	// that PulseAudio, which played, was looked for in vain: under
+	// switching.
+	deviceID string
+	lost     int
+
 	ready chan struct{}
 	err   atomicError
 }
@@ -70,6 +76,7 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 		channelCount:      channelCount,
 		bufferSizeInBytes: bufferSizeInBytes,
 		applicationName:   applicationName,
+		deviceID:          deviceID,
 	}
 
 	// Initializing a driver might take some time, so do it asynchronously.
@@ -85,7 +92,7 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 			ctx.err.Join(err)
 			return
 		}
-		ctx.backend = b
+		ctx.setBackend(b)
 	}()
 
 	return ctx, ctx.ready, nil
@@ -124,24 +131,83 @@ func (c *context) SetDevice(deviceID string) error {
 	<-c.ready
 	c.switching.Lock()
 	defer c.switching.Unlock()
-	c.backendMu.Lock()
-	old := c.backend
-	c.backend = nil
-	c.backendMu.Unlock()
-	if old != nil {
+	c.deviceID = deviceID
+	return c.reopen()
+}
+
+// reopen opens the device asked for, or the default in its place, instead
+// of what is open. With neither there is no backend, which Check goes on
+// looking for. The caller holds switching.
+func (c *context) reopen() error {
+	if old := c.setBackend(nil); old != nil {
 		old.Close()
 	}
-	b, err := c.open(deviceID)
+	b, err := c.open(c.deviceID)
 	if err != nil {
 		var err2 error
 		if b, err2 = c.open(""); err2 != nil {
-			c.err.Join(err2)
+			return errors.Join(err, err2)
 		}
 	}
-	c.backendMu.Lock()
-	c.backend = b
-	c.backendMu.Unlock()
+	c.setBackend(b)
 	return err
+}
+
+// setBackend puts a backend in the place of the one it returns.
+func (c *context) setBackend(b unixBackend) unixBackend {
+	c.backendMu.Lock()
+	defer c.backendMu.Unlock()
+	old := c.backend
+	c.backend = b
+	return old
+}
+
+// pulseTries is how many checks in a row look for PulseAudio alone after
+// it went away: it is back in a moment, and ALSA would take the sound
+// card from it meanwhile.
+const pulseTries = 10
+
+// Check sees whether the sound server still plays, and if it does not,
+// as after it was restarted, opens it again: what plays goes on there. It
+// reports whether it opened anything, and why it is not the device asked
+// for.
+func (c *context) Check() (reopened bool, err error) {
+	select {
+	case <-c.ready:
+	default:
+		return false, nil
+	}
+	if c.err.Load() != nil {
+		return false, nil // there never was any sound
+	}
+	c.switching.Lock()
+	defer c.switching.Unlock()
+	switch b := c.current().(type) {
+	case nil:
+	case *pulseContext:
+		if b.alive() {
+			return false, nil
+		}
+		c.setBackend(nil)
+		b.Close()
+		c.lost = pulseTries
+	default:
+		if b.Err() == nil {
+			return false, nil
+		}
+	}
+	if c.lost > 0 {
+		c.lost--
+		if devs, err := pulseDevices(); err != nil || len(devs) == 0 {
+			return false, nil // not back yet
+		}
+	}
+	err = c.reopen()
+	if c.current() == nil {
+		return false, err
+	}
+	c.lost = 0
+	return true, err
 }
 
 // current returns the backend, nil while it is being changed.

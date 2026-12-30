@@ -116,7 +116,7 @@ func OpenDoor(d *Door, addrs []netip.Addr, port int) error {
 		return fmt.Errorf("jam: opening the door: %w", errors.Join(errs...))
 	}
 	d.invited = map[string]time.Time{}
-	d.srv = &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+	d.srv = &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeader,
 		ErrorLog: log.New(io.Discard, "", 0)}
 	for _, ln := range d.lns {
 		go d.srv.Serve(ln)

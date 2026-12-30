@@ -2,6 +2,7 @@ package jam
 
 import (
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,9 @@ type Host struct {
 	// OnRequest is someone without the code who would join: Allow or
 	// Deny answers, and doing neither for two minutes denies.
 	OnRequest func(r Request)
+	// OnRequestEnd tells that someone who asked waits no more: let in,
+	// turned away, or gone.
+	OnRequestEnd func(id string)
 	// OnMembers tells who is in, as it changes.
 	OnMembers func(members []Member)
 	// Media opens a song of the queue for a guest, with its size, -1 when
@@ -42,11 +46,15 @@ type Host struct {
 	Identify func(ctx context.Context, remoteAddr string) *Peer
 
 	name, server, code, local string
-	ln                        net.Listener
-	srv                       *http.Server
-	port                      int
-	announce                  *announcer
-	discoverable              bool
+	// secret is the invite's, for guests through a relay.
+	secret string
+	// hellos are the connections that have yet to say hello.
+	hellos       chan struct{}
+	ln           net.Listener
+	srv          *http.Server
+	port         int
+	announce     *announcer
+	discoverable bool
 	// The host's room at relays, and its servers there.
 	relayOnce        sync.Once
 	room, roomSecret string
@@ -108,7 +116,8 @@ var ErrNoOwner = errors.New("jam: nobody in the Jam has that song any more")
 // looking for a Jam to join, not only of those with its code.
 func NewHost(name, server string, discoverable bool) (*Host, error) {
 	h := &Host{
-		name: name, server: server, code: NewCode(), local: token(16),
+		name: name, server: server, code: NewCode(), local: token(16), secret: token(16),
+		hellos:   make(chan struct{}, maxHellos),
 		requests: map[string]*request{}, fetches: map[string]chan pushed{},
 	}
 	h.state.Index = -1
@@ -130,7 +139,7 @@ func NewHost(name, server string, discoverable bool) (*Host, error) {
 	mux.HandleFunc("GET /lyrics", h.serveLyrics)
 	mux.HandleFunc("GET /pull", h.servePull)
 	mux.HandleFunc("POST /push", h.servePush)
-	h.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+	h.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeader,
 		ErrorLog: log.New(io.Discard, "", 0)}
 	h.discoverable = discoverable
 	return h, nil
@@ -142,7 +151,7 @@ func (h *Host) Handler() http.Handler { return h.srv.Handler }
 
 // Start lets guests in, once the callbacks are set.
 func (h *Host) Start() {
-	go h.srv.Serve(h.ln)
+	go h.srv.Serve(limitListener(h.ln, maxConns))
 	h.announce = announce(h, h.discoverable)
 	go h.sweep()
 }
@@ -347,23 +356,43 @@ func (h *Host) sweep() {
 	}
 }
 
+// What strangers may have of the host's memory, and guests: anyone on the
+// network can connect, and say what they like. A hello is a few hundred
+// bytes, and the most a guest asks, to add a hundred songs, some tens of
+// thousands.
+const (
+	maxHeader = 16 << 10 // of a request
+	maxHello  = 16 << 10
+	maxAsk    = 1 << 20
+	maxHellos = 128 // connections that have yet to say hello
+	maxConns  = 512 // connections in all, of the network
+)
+
 // serveWS is a guest's connection.
 func (h *Host) serveWS(w http.ResponseWriter, r *http.Request) {
+	select {
+	case h.hellos <- struct{}{}:
+	default:
+		http.Error(w, "too many are joining", http.StatusServiceUnavailable)
+		return
+	}
+	said := sync.OnceFunc(func() { <-h.hellos })
+	defer said()
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(8 << 20)
+	conn.SetReadLimit(maxHello)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	// One goroutine reads, for as long as the connection lasts: in is
 	// closed once it ends.
-	in := make(chan Msg, 16)
+	in := make(chan guestMsg, 16)
 	go func() {
 		defer close(in)
 		for {
-			msg, err := readMsg(ctx, conn)
+			msg, err := readGuest(ctx, conn)
 			if err != nil {
 				return
 			}
@@ -374,12 +403,13 @@ func (h *Host) serveWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	var hello Msg
+	var hello guestMsg
 	select {
 	case hello = <-in:
 	case <-time.After(15 * time.Second):
 		return
 	}
+	said()
 	hi := hello.Hello
 	if hello.T != tHello || hi == nil {
 		return
@@ -394,19 +424,23 @@ func (h *Host) serveWS(w http.ResponseWriter, r *http.Request) {
 		peer = h.Identify(ictx, r.RemoteAddr)
 		icancel()
 	}
-	m, why := h.admit(ctx, conn, in, hi, peer)
+	hi.Server = cleanID(hi.Server)
+	m, why := h.admit(ctx, conn, in, hi, peer, r.RemoteAddr == fromRelay)
 	if m == nil {
 		writeMsg(ctx, conn, Msg{T: tDenied, Text: why})
 		conn.Close(websocket.StatusNormalClosure, "denied")
 		return
 	}
+	conn.SetReadLimit(maxAsk)
 	h.session(ctx, cancel, conn, in, m)
 }
 
 // admit decides whether a guest comes in: back with its token, with the
-// code, being a device of the host's owner, or as the host lets it. It
-// returns why not.
-func (h *Host) admit(ctx context.Context, conn *websocket.Conn, in <-chan Msg, hi *Hello, peer *Peer) (*member, string) {
+// code, being a device of the host's owner, or as the host lets it. relay
+// is set for one that comes through a relay, which knows the code: there
+// it is the invite's secret that lets in, and with the code alone the host
+// is asked. It returns why not.
+func (h *Host) admit(ctx context.Context, conn *websocket.Conn, in <-chan guestMsg, hi *Hello, peer *Peer, relay bool) (*member, string) {
 	name := trimName(hi.Name)
 	h.mu.Lock()
 	if h.closed {
@@ -440,6 +474,13 @@ func (h *Host) admit(ctx context.Context, conn *websocket.Conn, in <-chan Msg, h
 			h.mu.Unlock()
 			return nil, "That is not the code of this Jam"
 		}
+		if !relay {
+			m := h.addLocked(name, hi.Server, peer)
+			h.mu.Unlock()
+			return m, ""
+		}
+	}
+	if relay && subtle.ConstantTimeCompare([]byte(hi.Secret), []byte(h.secret)) == 1 {
 		m := h.addLocked(name, hi.Server, peer)
 		h.mu.Unlock()
 		return m, ""
@@ -460,6 +501,9 @@ func (h *Host) admit(ctx context.Context, conn *websocket.Conn, in <-chan Msg, h
 	h.mu.Unlock()
 	if h.OnRequest != nil {
 		go h.OnRequest(req.Request)
+	}
+	if h.OnRequestEnd != nil {
+		defer func() { go h.OnRequestEnd(req.ID) }()
 	}
 	writeMsg(ctx, conn, Msg{T: tWait})
 	// The guest may give up and go, which ends its connection.
@@ -496,7 +540,7 @@ func (h *Host) addLocked(name, server string, peer *Peer) *member {
 }
 
 // session serves a guest that is in, until its connection ends.
-func (h *Host) session(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, in <-chan Msg, m *member) {
+func (h *Host) session(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, in <-chan guestMsg, m *member) {
 	h.mu.Lock()
 	if old := m.stop; old != nil && m.conn != nil {
 		old() // an older connection of the same guest
@@ -551,7 +595,7 @@ func (h *Host) session(ctx context.Context, cancel context.CancelFunc, conn *web
 	defer quiet.Stop()
 	seen := time.Now()
 	for {
-		var msg Msg
+		var msg guestMsg
 		var ok bool
 		select {
 		case <-ctx.Done():
@@ -575,7 +619,7 @@ func (h *Host) session(ctx context.Context, cancel context.CancelFunc, conn *web
 			}
 		case tAsk:
 			if msg.Ask != nil && h.OnAsk != nil {
-				h.OnAsk(m.Member, *msg.Ask)
+				h.OnAsk(m.Member, msg.Ask.ask())
 			}
 		case tResync:
 			h.mu.Lock()

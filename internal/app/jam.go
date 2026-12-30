@@ -37,6 +37,13 @@ import (
 // the next state. The guest plays the host's song on its own engine, and
 // is put back in step when it is more than a moment off.
 //
+// Spotify's songs are played by each from Spotify, with their own account,
+// as Aurelia plays Spotify's (spotify_here.go): what goes over the Jam is
+// which song, and where in it, never its sound. The host must play them,
+// for it is the host's player that says where the Jam is; a guest who
+// cannot hears nothing while one plays, is told why, and is in step again
+// with the next.
+//
 // Songs are known across servers by their key (jam.Key). A song of a
 // server this app is not signed in to, or which its library lacks, is
 // "foreign": it plays from the host, which the guest that added it
@@ -115,6 +122,12 @@ type jamState struct {
 	// stateLag is how long the last state took to come from the host.
 	stateLag time.Duration
 	hostName string
+	// silent is why the song the host plays is not heard here, "" while it
+	// is; failed are the songs that did not play here, and when, by key;
+	// told is whether the user was told of Spotify's.
+	silent string
+	failed map[string]time.Time
+	told   bool
 
 	// The dialog.
 	open      bool
@@ -158,6 +171,12 @@ func newJamShare(c *jellyfin.Client, server string) *jamShare {
 	return &jamShare{media: map[string]func() (*audio.File, error){}, images: map[string]string{}, client: c, server: server}
 }
 
+func init() {
+	// What the app gets of a host through a relay, whoever asks for it, the
+	// player, the pictures: by the Jam's tunnels.
+	network.Route(jam.TunnelSuffix, jam.Client().Transport)
+}
+
 // jamOn is set while a Jam is on, for the clock that keeps it going,
 // off the interface's goroutine.
 var jamOn atomic.Bool
@@ -190,6 +209,9 @@ func (a *App) jamName() string {
 	if s := a.primary(); s != nil && s.UserName != "" {
 		return s.UserName
 	}
+	if s := a.spotifySession(); s != nil && s.UserName != "" {
+		return s.UserName
+	}
 	return deviceName()
 }
 
@@ -198,18 +220,66 @@ func (a *App) songKey(s *library.Song) string {
 	if k, ok := a.jam.keys[s]; ok {
 		return k
 	}
+	if a.spotifySong(s) {
+		return jam.Key(jam.SpotifyServer, s.ID)
+	}
 	return jam.Key(a.serverID(), s.ID)
 }
 
-// jamSongs returns songs, but for Spotify's while this app hosts a Jam:
-// the others hear what this computer plays, which Spotify's are not.
+// ofSpotify reports whether the song of a key is Spotify's.
+func ofSpotify(key string) bool {
+	server, _ := jam.SplitKey(key)
+	return server == jam.SpotifyServer
+}
+
+// jamSongs returns songs, but for Spotify's while this app hosts a Jam and
+// does not play those itself: a Jam goes by what the host's own player
+// plays, and where, which a device of Spotify's does not say well enough.
 func (a *App) jamSongs(songs []*library.Song) []*library.Song {
-	if a.jam.host == nil || !slices.ContainsFunc(songs, a.spotifySong) {
+	if a.jam.host == nil || a.playsSpotify() || !slices.ContainsFunc(songs, a.spotifySong) {
 		return songs
 	}
 	out := slices.DeleteFunc(slices.Clone(songs), a.spotifySong)
-	a.toast("Jams play your Jellyfin songs: Spotify's are left out")
+	a.toast(jamNoSpotify)
 	return out
+}
+
+const jamNoSpotify = "To play Spotify in a Jam, turn on Play Spotify in Aurelia, in Settings"
+
+// jamDropSpotify takes Spotify's songs out of the queue of a Jam's host
+// that does not play them itself, and tells how many went.
+func (a *App) jamDropSpotify() {
+	p := a.player
+	n := len(p.queue)
+	if a.playsSpotify() || !slices.ContainsFunc(p.queue, a.spotifySong) {
+		return
+	}
+	cur := p.current()
+	lost := cur != nil && a.spotifySong(cur)
+	if lost {
+		p.reportStop()
+		if p.engine != nil {
+			p.engine.Stop()
+		}
+	}
+	at := 0 // where the song playing goes, or what followed it
+	for _, s := range p.queue[:max(0, p.index)] {
+		if !a.spotifySong(s) {
+			at++
+		}
+	}
+	p.queue = slices.DeleteFunc(p.queue, a.spotifySong)
+	p.unshuffled = slices.DeleteFunc(p.unshuffled, a.spotifySong)
+	p.added, p.playNexts = 0, 0
+	p.index = min(at, len(p.queue)-1)
+	p.next, p.nextIndex = nil, -1
+	if lost {
+		p.track, p.finished = nil, false
+		p.cold, p.paused, p.resumeAt = true, true, 0
+	}
+	p.armNext()
+	a.saveQueue()
+	a.toast(count(n-len(p.queue), "Spotify song was", "Spotify songs were") + " left out. " + jamNoSpotify)
 }
 
 // foreign reports whether a song plays through the Jam.
@@ -239,13 +309,25 @@ func (a *App) jamSong(w *jam.Song, key string) *library.Song {
 		return s
 	}
 	var s *library.Song
-	if w.Server != "" && w.Server == a.serverID() {
+	switch {
+	case w.Server == "" || w.ID == "":
+	case w.Server == jam.SpotifyServer:
+		if a.hasSpotify() && spotify.ValidID(w.ID) {
+			// The same song for all: this app's own, as one searched for.
+			sg := w.Song
+			sg.Favorite, sg.Plays, sg.LastPlayed, sg.Added, sg.HasLyrics = false, 0, 0, 0, false
+			s = a.lib.AddSongs([]library.Song{sg})[0]
+		}
+	case w.Server == a.serverID():
 		s = a.lib.Song(w.ID)
 	}
 	if s == nil {
 		sg := w.Song
 		// Its album and artists are of another library, as are its plays.
 		sg.AlbumID, sg.ArtistIDs, sg.AlbumArtistIDs = "", nil, nil
+		if ofSpotify(key) {
+			sg.HasLyrics = false // Spotify's own are not read
+		}
 		sg.Favorite, sg.Plays, sg.LastPlayed, sg.Entry = false, 0, 0, ""
 		library.PrepareSong(&sg)
 		s = &sg
@@ -275,33 +357,21 @@ func (a *App) resetJam() {
 	j.catchUp, j.seekCost, j.near, j.measure, j.stateLag = 0, 0, false, false, 0
 	j.log, j.logID, j.actor, j.quiet, j.logged = nil, 0, "", 0, 0
 	j.selfPaused = false
+	j.silent, j.failed, j.told = "", map[string]time.Time{}, false
 	j.share = newJamShare(a.clientNow(), a.serverID())
 }
 
 // startJam hosts a Jam.
 func (a *App) startJam() {
 	j := &a.jam
-	if j.in() || a.primary() == nil {
+	if j.in() || !a.signedIn() {
 		return
 	}
 	if a.player.far != nil {
 		a.toast("Play on this computer to start a Jam")
 		return
 	}
-	if p := a.player; p.mixed() {
-		// The others hear what this computer plays: Spotify's songs,
-		// which Spotify plays, are left out.
-		cur := p.current()
-		keep := func(s *library.Song) bool { return a.spotifySong(s) }
-		n := len(p.queue)
-		p.queue = slices.DeleteFunc(p.queue, keep)
-		p.unshuffled = slices.DeleteFunc(p.unshuffled, keep)
-		p.index = slices.Index(p.queue, cur)
-		p.added, p.playNexts = 0, 0
-		p.armNext()
-		a.saveQueue()
-		a.toast("Jams play your Jellyfin songs: " + count(n-len(p.queue), "Spotify song was", "Spotify songs were") + " left out of the queue")
-	}
+	a.jamDropSpotify()
 	a.stopLooking()
 	a.resetJam()
 	h, err := jam.NewHost(a.jamName(), a.serverID(), !a.settings.JamHidden)
@@ -312,6 +382,14 @@ func (a *App) startJam() {
 	share := j.share
 	h.OnAsk = func(m jam.Member, ask jam.Ask) { a.update(func() { a.jamAsked(h, m, ask) }) }
 	h.OnRequest = func(r jam.Request) { a.update(func() { a.jamRequest(h, r) }) }
+	h.OnRequestEnd = func(id string) {
+		a.update(func() {
+			if j.host == h {
+				j.requests = slices.DeleteFunc(j.requests, func(r jam.Request) bool { return r.ID == id })
+				dismissToast("jam-ask-" + id)
+			}
+		})
+	}
 	h.OnMembers = func(ms []jam.Member) { a.update(func() { a.jamMembers(h, ms) }) }
 	h.Media = func(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 		return share.openMedia(key)
@@ -324,6 +402,9 @@ func (a *App) startJam() {
 	}
 	h.Lyrics = func(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 		server, _ := jam.SplitKey(key)
+		if server == jam.SpotifyServer {
+			return nil, 0, errSpotifyOwn
+		}
 		if server != share.server {
 			return h.Fetch(ctx, server, jam.Fetch{Kind: jam.KindLyrics, Key: key})
 		}
@@ -751,7 +832,7 @@ func (a *App) jamPublish() {
 	key.WriteString(strings.Join([]string{
 		strconv.Itoa(p.index - lo), strconv.Itoa(p.added), strconv.Itoa(p.playNexts), boolText(playing), boolText(a.settings.Shuffle),
 		strconv.Itoa(a.settings.Repeat), boolText(!a.settings.JamLocked), strconv.Itoa(p.starts),
-		strconv.FormatInt(j.logID, 10),
+		strconv.FormatInt(j.logID, 10), boolText(a.playsSpotify()),
 	}, ","))
 	expected := j.pubPos
 	if j.pubPlay {
@@ -768,7 +849,8 @@ func (a *App) jamPublish() {
 	out := jam.State{
 		Index: -1, Playing: playing, Position: st.Position.Milliseconds(), At: j.pubAt.UnixMilli(),
 		Shuffle: a.settings.Shuffle, Repeat: a.settings.Repeat, Control: !a.settings.JamLocked,
-		Log: j.log[max(0, len(j.log)-jamLogSent):],
+		Spotify: a.playsSpotify(),
+		Log:     j.log[max(0, len(j.log)-jamLogSent):],
 	}
 	if p.index >= 0 {
 		out.Index = p.index - lo
@@ -783,6 +865,9 @@ func (a *App) jamPublish() {
 		}
 		for _, s := range p.queue[lo:hi] {
 			k := a.songKey(s)
+			if ofSpotify(k) {
+				continue // each has it from Spotify
+			}
 			if _, ok := j.share.media[k]; !ok {
 				j.share.media[k] = p.trackOf(s).Open
 			}
@@ -819,7 +904,9 @@ func boolText(b bool) string {
 // place of the state it had, or the nearest of the same key.
 func (a *App) locate(at int, key string) int {
 	p := a.player
-	if i := a.jam.pubBase + at; at >= 0 && i < len(p.queue) && a.songKey(p.queue[i]) == key {
+	// The place is the guest's word: any number.
+	at = max(-1, min(at, len(p.queue)))
+	if i := a.jam.pubBase + at; at >= 0 && i >= 0 && i < len(p.queue) && a.songKey(p.queue[i]) == key {
 		return i
 	}
 	best := -1
@@ -861,6 +948,9 @@ func (a *App) jamAsked(h *jam.Host, m jam.Member, ask jam.Ask) {
 			w := &ask.Songs[i]
 			if w.Server == "" || w.ID == "" {
 				continue
+			}
+			if w.Server == jam.SpotifyServer && !(a.playsSpotify() && spotify.ValidID(w.ID)) {
+				continue // the guest was told that this app does not play them
 			}
 			s := a.jamSong(w, jam.Key(w.Server, w.ID))
 			j.by[s] = m.Name
@@ -918,7 +1008,9 @@ func (a *App) jamAsked(h *jam.Host, m jam.Member, ask jam.Ask) {
 		case jam.OpPrevious:
 			p.previous()
 		case jam.OpSeek:
-			p.seek(time.Duration(ask.Position) * time.Millisecond)
+			if s := p.current(); s != nil {
+				p.seek(time.Duration(max(0, min(ask.Position, s.Duration().Milliseconds()))) * time.Millisecond)
+			}
 		case jam.OpShuffle:
 			p.setShuffle(ask.On)
 		case jam.OpRepeat:
@@ -1001,7 +1093,7 @@ func (a *App) jamMembers(h *jam.Host, ms []jam.Member) {
 	j.members = ms
 	a.tailAbout()
 	// The songs of whoever left go: nobody has them any more.
-	servers := map[string]bool{a.serverID(): true}
+	servers := map[string]bool{a.serverID(): true, jam.SpotifyServer: true}
 	for _, m := range ms {
 		servers[m.Server] = true
 	}
@@ -1135,7 +1227,7 @@ func (a *App) jamTakeState() {
 	// What of this app's the host may ask for: its songs in the queue.
 	j.share.mu.Lock()
 	for _, s := range songs {
-		if !a.foreign(s) {
+		if !a.foreign(s) && !a.spotifySong(s) {
 			j.share.media[a.songKey(s)] = p.trackOf(s).Open
 			j.share.images[s.ImageItem] = j.share.server
 		}
@@ -1148,6 +1240,20 @@ func (a *App) jamTakeState() {
 		p.playNexts = max(0, min(st.PlayNexts, p.added))
 	}
 	a.jamFollow(old, true)
+}
+
+// jamHostAt is where the host is in the song playing here, while it plays
+// that one.
+func (a *App) jamHostAt() (time.Duration, bool) {
+	st, g, p := a.jam.state, a.jam.guest, a.player
+	if st == nil || g == nil || !st.Playing || st.Index < 0 || st.Index != p.index || st.Index >= len(p.queue) {
+		return 0, false
+	}
+	pos := time.Duration(st.Position)*time.Millisecond + g.HostNow().Sub(time.UnixMilli(st.At))
+	if d := p.queue[st.Index].Duration(); d > 0 {
+		pos = min(pos, d)
+	}
+	return max(pos, 0), true
 }
 
 // jamFollow plays what the host plays, where it plays it: old is the
@@ -1181,6 +1287,19 @@ func (a *App) jamFollow(old *library.Song, fresh bool) {
 		pos = d
 	}
 	pos = max(pos, 0)
+	j.silent = a.jamSilence(want)
+	if j.silent != "" {
+		// Not heard here: the Jam goes on, and its place shows.
+		if p.track != nil {
+			if p.engine != nil {
+				p.engine.Stop()
+			}
+			p.track, p.next, p.nextIndex = nil, nil, -1
+		}
+		p.index, p.finished = st.Index, false
+		p.cold, p.paused, p.resumeAt = true, !st.Playing || j.selfPaused, pos
+		return
+	}
 	// What this engine plays from a place is heard a moment later: it
 	// starts that much ahead, to be heard where the host is.
 	lead := j.catchUp
@@ -1298,9 +1417,9 @@ func (a *App) jamFollow(old *library.Song, fresh bool) {
 			j.measure = false
 			if time.Since(j.settled) < 20*time.Second && off < 8*time.Second {
 				if j.near {
-					j.seekCost = min(max(j.seekCost-drift, 0), 300*time.Millisecond)
+					j.seekCost = min(max(j.seekCost-drift, -p.engine.Lag()), 300*time.Millisecond)
 				} else {
-					j.catchUp = min(max(j.catchUp-drift, 0), 8*time.Second)
+					j.catchUp = min(max(j.catchUp-drift, -p.engine.Lag()), 8*time.Second)
 				}
 			}
 		}
@@ -1310,6 +1429,46 @@ func (a *App) jamFollow(old *library.Song, fresh bool) {
 		}
 	}
 	a.jamArm()
+}
+
+// jamRetry is how long after a song did not play for a guest it is tried
+// again, while the host plays it still.
+const jamRetry = 20 * time.Second
+
+// jamSilence is why a guest does not hear a song the host plays, "" when
+// it does: one of Spotify's, to someone who does not play those in
+// Aurelia, or one that just failed.
+func (a *App) jamSilence(s *library.Song) string {
+	j := &a.jam
+	key := a.songKey(s)
+	if ofSpotify(key) && !a.playsSpotify() {
+		if !j.told {
+			j.told = true
+			toasts = append(toasts, ui.Toast{ID: "jam-spotify", Title: "“" + s.Name + "” plays from Spotify", Description: jamHearSpotify})
+			if a.win != nil {
+				a.win.Invalidate()
+			}
+		}
+		return jamHearSpotify
+	}
+	if at, ok := j.failed[key]; ok && time.Since(at) < jamRetry {
+		return "This song did not play here. The Jam goes on, and it is tried again."
+	}
+	return ""
+}
+
+const jamHearSpotify = "To hear Spotify's songs in a Jam, you need Spotify Premium: sign in to Spotify in Settings, and turn on Play Spotify in Aurelia."
+
+// jamFailed is told that the song playing did not play for a guest: the
+// host says what plays next, so nothing is skipped here.
+func (a *App) jamFailed(s *library.Song, err error) {
+	j := &a.jam
+	key := a.songKey(s)
+	if _, again := j.failed[key]; !again {
+		a.toastError("Could not play "+s.Name, err)
+	}
+	j.failed[key] = time.Now()
+	a.jamFollow(s, false)
 }
 
 // jamDrift is how far a guest may be from the host before it is moved
@@ -1368,6 +1527,15 @@ func (a *App) askAdd(songs []*library.Song, next bool) {
 	if j.guest == nil || len(songs) == 0 {
 		return
 	}
+	if j.state != nil && !j.state.Spotify {
+		of := func(s *library.Song) bool { return ofSpotify(a.songKey(s)) }
+		if slices.ContainsFunc(songs, of) {
+			a.toast(j.hostName + "'s Aurelia does not play Spotify, so its songs can't be added")
+			if songs = slices.DeleteFunc(slices.Clone(songs), of); len(songs) == 0 {
+				return
+			}
+		}
+	}
 	songs = songs[:min(len(songs), 100)]
 	ask := jam.Ask{Op: jam.OpAdd}
 	if next {
@@ -1376,7 +1544,7 @@ func (a *App) askAdd(songs []*library.Song, next bool) {
 	// The songs of this app's server it may be asked for.
 	j.share.mu.Lock()
 	for _, s := range songs {
-		if !a.foreign(s) {
+		if !a.foreign(s) && !a.spotifySong(s) {
 			j.share.media[a.songKey(s)] = a.player.trackOf(s).Open
 			j.share.images[s.ImageItem] = j.share.server
 		}
@@ -1415,7 +1583,7 @@ func (sh *jamShare) openMedia(key string) (io.ReadCloser, int64, error) {
 // openImage fetches a picture of the server's.
 func (sh *jamShare) openImage(ctx context.Context, item, tag string, px int) (io.ReadCloser, int64, error) {
 	sh.mu.Lock()
-	known := sh.images[item] != ""
+	known := sh.images[item] == sh.server
 	sh.mu.Unlock()
 	if !known || sh.client == nil {
 		return nil, 0, errors.New("not a picture of the Jam")
@@ -1455,12 +1623,18 @@ func (sh *jamShare) openLyrics(ctx context.Context, key string) (io.ReadCloser, 
 	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
 }
 
+// errSpotifyOwn is of a song of Spotify's asked of a Jam.
+var errSpotifyOwn = errors.New("Spotify's songs play from Spotify, with an account of one's own")
+
 // jamOpener is how a foreign song plays: through the Jam, into the cache
 // as any song; nil for a song of this app's server.
 func (a *App) jamOpener(s *library.Song) func() (*audio.File, error) {
 	key, ok := a.jam.keys[s]
 	if !ok {
 		return nil
+	}
+	if ofSpotify(key) {
+		return func() (*audio.File, error) { return nil, errSpotifyOwn }
 	}
 	var u string
 	var ahead time.Duration
@@ -1491,6 +1665,8 @@ func (a *App) jamImageURL(item, tag string, px int) string {
 	server, ok := j.images[item]
 	switch {
 	case !ok:
+	case server == jam.SpotifyServer:
+		return spotify.ImageURL(tag, px)
 	case j.guest != nil:
 		return j.guest.ImageURL(server, item, tag, px)
 	case j.host != nil:
@@ -1522,7 +1698,7 @@ func (a *App) imageURL(id, tag string, px int) string {
 func (a *App) jamLyricsURL(s *library.Song) string {
 	key, ok := a.jam.keys[s]
 	switch {
-	case !ok:
+	case !ok || ofSpotify(key):
 	case a.jam.guest != nil:
 		return a.jam.guest.LyricsURL(key)
 	case a.jam.host != nil:

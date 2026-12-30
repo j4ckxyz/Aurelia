@@ -37,8 +37,15 @@ import (
 // what it cannot read, nor change. The host serves guests there as it
 // serves those of its network; nothing of the Jam's own changes.
 //
-// A Jam's address at a relay is https://relay.example/v2/r/<room>#<pin>:
-// the fingerprint is after the #, which is never sent to the relay.
+// A Jam's address at a relay is
+// https://relay.example/v2/r/<room>#<pin>.<secret>: the fingerprint, and
+// the secret that lets a guest in, are after the #, which is never sent to
+// the relay.
+//
+// The relay knows the code, for guests who have nothing else to find the
+// Jam by, and so the code alone lets nobody in through it: the relay could
+// let itself in. Who comes with the code and not the secret is let in by
+// the host, who is asked.
 
 // relayClient connects to relays: never through a proxy, and over
 // HTTP/1.1, whose connection becomes a WebSocket.
@@ -196,6 +203,7 @@ func (h *Host) serveRelayOnce(ctx context.Context, base, key string, report func
 		Handler:           relayed(h.srv.Handler),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    maxHeader,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	h.mu.Lock()
@@ -212,7 +220,7 @@ func (h *Host) serveRelayOnce(ctx context.Context, base, key string, report func
 		h.mu.Unlock()
 		srv.Close()
 	}()
-	report(RelayAddr(base, room, pin), nil)
+	report(RelayAddr(base, room, pin)+"."+h.secret, nil)
 	ln := tls.NewListener(limitListener(sess, 64), &tls.Config{
 		Certificates: []tls.Certificate{*cert},
 		MinVersion:   tls.VersionTLS13,
@@ -230,10 +238,14 @@ func (h *Host) serveRelayOnce(ctx context.Context, base, key string, report func
 // tailnet is a device of the host's own, which Identify would let in).
 func relayed(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.RemoteAddr = "relay"
+		r.RemoteAddr = fromRelay
 		h.ServeHTTP(w, r)
 	})
 }
+
+// fromRelay is the remote address of what comes through a relay, which no
+// connection of a network has.
+const fromRelay = "relay"
 
 // limitListener lets n connections at once be served, of those the relay
 // opens: more wait.
@@ -287,6 +299,7 @@ func (timeoutErr) Temporary() bool { return true }
 var (
 	relayRoomRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	relayPinRE  = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	relaySecRE  = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // RelayAddr is a Jam's address at the relay at base.
@@ -306,15 +319,25 @@ func parseRelayAddr(addr string) (base, room, pin string, ok bool) {
 	if !found || !relayRoomRE.MatchString(room) {
 		return "", "", "", false
 	}
-	if u.Fragment != "" && !relayPinRE.MatchString(u.Fragment) {
+	pin, secret, has := strings.Cut(u.Fragment, ".")
+	if u.Fragment != "" && !relayPinRE.MatchString(pin) || has && !relaySecRE.MatchString(secret) {
 		return "", "", "", false
 	}
-	return u.Scheme + "://" + u.Host + prefix, room, u.Fragment, true
+	return u.Scheme + "://" + u.Host + prefix, room, pin, true
+}
+
+// relaySecret is the secret in a Jam's address at a relay, as an invite
+// has it, "" for none.
+func relaySecret(addr string) string {
+	_, frag, _ := strings.Cut(addr, "#")
+	_, secret, _ := strings.Cut(frag, ".")
+	return secret
 }
 
 // LookupRelay finds the Jam of a code at the relay at base: its address
-// there. Since it is the relay that says which key is the host's, a Jam
-// joined so is as private as the relay is trusted; an invite says itself.
+// there, without the secret, so that the host is asked. Since it is the
+// relay that says which key is the host's, a Jam joined so is as private as
+// the relay is trusted; an invite says itself.
 func LookupRelay(ctx context.Context, base, code string) (string, error) {
 	return lookupRelay(ctx, base, url.Values{"code": {NormalizeCode(code)}})
 }
@@ -363,16 +386,18 @@ func IsRelayAddr(addr string) bool {
 	return strings.HasPrefix(addr, "https://") || strings.HasPrefix(addr, "http://")
 }
 
-// Tunnels: a guest's requests to a host at a relay go to a name of its
-// own, which the Jam's client dials through the relay.
-const tunnelSuffix = ".tunnel.aurelia.invalid"
+// TunnelSuffix ends the names of tunnels: a guest's requests to a host at
+// a relay go to a name of its own, which the Jam's client dials through the
+// relay. It means nothing outside the app: what asks for one must go by
+// Client's transport, as network.Route has all the app's clients do.
+const TunnelSuffix = ".tunnel.aurelia.invalid"
 
 var tunnels sync.Map // name → relay address
 
 // tunnelName is the name a relay's address of a Jam is reached at.
 func tunnelName(addr string) string {
 	sum := sha256.Sum256([]byte(addr))
-	name := fmt.Sprintf("%x", sum[:10]) + tunnelSuffix
+	name := fmt.Sprintf("%x", sum[:10]) + TunnelSuffix
 	tunnels.LoadOrStore(name, addr)
 	return name
 }
@@ -428,7 +453,7 @@ var ErrNotHost = errors.New("jam: what answered through the relay is not the Jam
 
 // dialJam dials a host: on the network, or through a relay.
 func dialJam(ctx context.Context, network, addr string) (net.Conn, error) {
-	if strings.HasSuffix(strings.TrimSuffix(addr, ":80"), tunnelSuffix) {
+	if strings.HasSuffix(strings.TrimSuffix(addr, ":80"), TunnelSuffix) {
 		return dialTunnel(ctx, addr)
 	}
 	return netDialer.DialContext(ctx, network, addr)

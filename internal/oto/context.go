@@ -206,6 +206,15 @@ func (c *Context) SetDevice(deviceID string) error {
 	return c.context.SetDevice(deviceID)
 }
 
+// Check sees whether the system's sound server is still there, and opens
+// it again when it was restarted: the players go on. It reports whether it
+// did, with an error if what plays now is the default in place of the
+// device asked for. It may take a second: call it now and then, on a
+// goroutine that can wait.
+func (c *Context) Check() (reopened bool, err error) {
+	return c.context.Check()
+}
+
 // Err returns an error that occurred in the audio driver, if any.
 // Errors reported by Err are fatal: once Err returns a non-nil error,
 // this context is no longer usable.

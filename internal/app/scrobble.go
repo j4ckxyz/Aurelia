@@ -21,10 +21,10 @@ func (a *App) scrobbleTick(now time.Time) {
 	s := a.player.current()
 	st := a.player.state()
 	id, dur := "", time.Duration(0)
-	if s != nil && a.player.far == nil {
+	if s != nil && a.player.far == nil && a.jam.silent == "" {
 		id, dur = s.ID, s.Duration()
 	}
-	switch sb.sc.Step(now, id, a.player.starts, dur, s != nil && !st.Paused && a.player.far == nil) {
+	switch sb.sc.Step(now, id, a.player.starts, dur, id != "" && !st.Paused) {
 	case listenbrainz.Started:
 		a.sendListen("playing_now", listenOf(s, 0))
 	case listenbrainz.Heard:

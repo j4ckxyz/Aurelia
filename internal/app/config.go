@@ -4,6 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -39,7 +42,12 @@ type Settings struct {
 	// Spotify as a player with SpotifyPlayer (spotify_here.go).
 	SpotifyHere   bool                  `json:"spotifyHere,omitempty"`
 	SpotifyPlayer *spotplay.Credentials `json:"spotifyPlayer,omitempty"`
-	DeviceID      string                `json:"deviceId"`
+	// SoloistKey and SoloistPaired tell that Spotify's own player, which
+	// plays them otherwise (soloist.go), was given the user's key, and is
+	// signed in to.
+	SoloistKey    bool   `json:"soloistKey,omitempty"`
+	SoloistPaired bool   `json:"soloistPaired,omitempty"`
+	DeviceID      string `json:"deviceId"`
 	// Theme is the ID of a theme, or "auto" for Aurelia's own, light or
 	// dark as the system is.
 	Theme     string  `json:"theme"`
@@ -212,8 +220,8 @@ func (d dirs) libraryFile(account string) string {
 
 func loadSettings(d dirs) Settings {
 	s := defaultSettings()
-	if b, err := os.ReadFile(d.settingsFile()); err == nil {
-		json.Unmarshal(b, &s)
+	if err := readKept(d.settingsFile(), &s); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Print("the settings: ", err)
 	}
 	if s.DeviceID == "" {
 		var b [12]byte
@@ -239,18 +247,11 @@ func loadSettings(d dirs) Settings {
 // save writes the settings, which hold the session's token: for the user
 // alone to read.
 func (s *Settings) save(d dirs) error {
-	if err := os.MkdirAll(d.data, 0o755); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := d.settingsFile() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, d.settingsFile())
+	return writeKept(d.settingsFile(), b, 0o600)
 }
 
 // savedQueue is the queue as it is kept between runs: the songs by their

@@ -260,7 +260,7 @@ func (a *App) jamStartView(c *ui.Context) {
 		})
 	}
 	a.tailSection(c)
-	note := "Songs your server does not have play from the person who added them."
+	note := "Songs your server does not have play from the person who added them. Spotify's play for those with Spotify Premium and Play Spotify in Aurelia on, each from their own account."
 	if !a.signedIn() {
 		note = "Without a server of your own, every song plays from the people in the Jam."
 	}
@@ -268,7 +268,7 @@ func (a *App) jamStartView(c *ui.Context) {
 	if a.tailUp() {
 		where = " Jams work between computers on the same network or on your tailnet."
 	}
-	ui.Text(c, note+where).FontSize(12).TextColor(p.faint).MaxLines(4).Margin(4, 0, 0)
+	ui.Text(c, note+where).FontSize(12).TextColor(p.faint).MaxLines(6).Margin(4, 0, 0)
 }
 
 // jamHostView is the host's: the code, who is in, and the Jam's rules.
@@ -278,9 +278,9 @@ func (a *App) jamHostView(c *ui.Context) {
 	p := a.pal
 	intro := "Others join from Aurelia's Jam button with this code, or by finding your Jam nearby."
 	if j.relayAddr != "" {
-		intro = "Others join from Aurelia's Jam button with this code, from anywhere with the invite."
+		intro = "Others join from Aurelia's Jam button: with the invite from anywhere, or with this code on your network. From elsewhere with the code alone, you are asked to let them in."
 	}
-	ui.Text(c, intro).TextColor(p.muted).MaxLines(3)
+	ui.Text(c, intro).TextColor(p.muted).MaxLines(4)
 	invite := a.jamInvite()
 	ui.Row(c).Gap(12).Padding(12, 16).Radius(p.radius + 2).Background(p.surface.Alpha(0.6)).Children(func() {
 		ui.Text(c, jam.ShowCode(h.Code())).FontSize(28).FontWeight(800).LetterSpacing(2).FontFeatures("tnum").Selectable().Grow(1)
@@ -391,6 +391,15 @@ func (a *App) jamGuestView(c *ui.Context) {
 			ui.Text(c, "Paused here only. The Jam goes on for everyone else.").FontWeight(500).Grow(1).MinWidth(0).MaxLines(2)
 			if a.pillButton(c, "play", "Catch up", true).Clicked() {
 				a.jamCatchUp()
+			}
+		})
+	}
+	if j.silent != "" {
+		ui.Row(c.Key("jam-silent")).Gap(8).Padding(8, 10).Radius(p.radius).Background(p.warning.Alpha(0.12)).Children(func() {
+			ui.Text(c, j.silent).FontWeight(500).Grow(1).MinWidth(0).MaxLines(4)
+			if j.silent == jamHearSpotify && a.pillButton(c, "", "Settings", true).Clicked() {
+				j.open = false
+				a.goTo("/settings")
 			}
 		})
 	}

@@ -101,6 +101,7 @@ func (a *App) open() {
 	a.applyAppearance()
 	win := mygo.NewWindow(opts)
 	a.win = win
+	a.opened.Store(true)
 	a.listenForSwipes()
 	a.rescale()
 	win.OnMove(a.rescale)
@@ -150,6 +151,7 @@ func (a *App) open() {
 		}()
 		go a.keepHouse()
 		go a.jamClock()
+		go a.voiceClock()
 		a.startTail()
 	}
 	a.debugHook()
@@ -166,11 +168,12 @@ func (a *App) keepHouse() {
 			if a.player.playing() {
 				a.player.reportProgress(false)
 			}
+			a.watchServer()
 			a.watchOutput()
 			a.player.tickSleep(time.Now())
 			a.scrobbleTick(time.Now())
 			// What a device playing in this computer's place does.
-			if f := a.player.far; a.hasSpotify() && (f == nil && !a.settings.SpotifyHere || f.isSpotify()) {
+			if f := a.player.far; a.hasSpotify() && (f == nil && !a.playsSpotify() || f.isSpotify()) {
 				a.spotifyTick()
 			} else if f != nil && time.Since(f.polledAt) >= farPoll {
 				a.pollFar()
@@ -240,6 +243,9 @@ func (a *App) quit() {
 		cancel()
 	}
 	a.saveQueue()
+	if sp := a.voice.sp; sp != nil {
+		sp.Close()
+	}
 	if p.engine != nil {
 		p.engine.Close()
 	}

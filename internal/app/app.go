@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -33,6 +34,9 @@ import (
 // interface's goroutine; other goroutines change it through update.
 type App struct {
 	win *mygo.Window
+	// opened is whether a window was ever opened, and so whether the app
+	// runs: with none, as in tests, what update is given waits for drain.
+	opened atomic.Bool
 	// mini is the small window of the record, nil when it is not out.
 	mini     *mygo.Window
 	dirs     dirs
@@ -93,6 +97,8 @@ type App struct {
 	spotty spotState
 	// here plays Spotify's songs in Aurelia, when asked to (spotify_here.go).
 	here spotHere
+	// voice is Spotify's own player, which plays them for it (soloist.go).
+	voice voice
 
 	lib    *library.Library
 	libGen int // counts the libraries shown, for what is derived of them
@@ -195,6 +201,7 @@ func newApp(d dirs, silent bool) *App {
 	a.themes = theme.NewStore(d.themes())
 	a.lib = library.Empty()
 	a.images = images.New(d.images(), filepath.Join(d.downloads(), "art"), 12<<20, int64(a.settings.PictureCacheMB)<<20, a.update)
+	a.findSoloist()
 	a.player = newPlayer(a)
 	a.downloads = newDownloads(a)
 	for _, ac := range a.settings.Accounts {
@@ -205,7 +212,14 @@ func newApp(d dirs, silent bool) *App {
 	return a
 }
 
-// update runs fn on the interface's goroutine and draws a frame.
+// onMain runs a function on the interface's goroutine; tests, which have
+// no such goroutine of the system's, put another in its place.
+var onMain = mygo.RunOnMain
+
+// update runs fn on the interface's goroutine and draws a frame. With the
+// window closed to the tray it runs all the same: the music plays on, and
+// what the engine tells must be heard. Before there was ever a window it
+// waits for one.
 func (a *App) update(fn func()) {
 	if a.win != nil {
 		a.win.Update(func() {
@@ -219,6 +233,10 @@ func (a *App) update(fn func()) {
 	a.pendingMu.Lock()
 	a.pending = append(a.pending, fn)
 	a.pendingMu.Unlock()
+	if a.opened.Load() {
+		// Not waited for, as with a window.
+		go onMain(a.drain)
+	}
 }
 
 // drain runs what update queued without a window, as tests do.
@@ -422,6 +440,7 @@ func (a *App) setLibrary(l *library.Library) {
 	if slices.Contains(albumSorts, a.settings.AlbumSort) {
 		a.albumsBy(a.settings.AlbumSort)
 	}
+	a.downloads.relist()
 	a.restoreQueue()
 	// The queue's songs are those of the library before: the same songs
 	// of the new one take their place, so that a favorite set on one

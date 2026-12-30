@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -185,22 +186,17 @@ func (e *entry) download(ctx context.Context, w *os.File, newRequest func(contex
 	}
 }
 
+// fetch downloads the file onto w. Where the connection is cut it asks for
+// the rest, as long as the server knows how long the file is.
 func (e *entry) fetch(ctx context.Context, w *os.File, newRequest func(context.Context) (*http.Request, error)) error {
-	req, err := newRequest(ctx)
+	resp, err := e.ask(ctx, newRequest, "")
 	if err != nil {
 		return err
 	}
-	resp, err := e.c.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("audio: the server answered %s", resp.Status)
-	}
-	if resp.ContentLength > 0 {
+	size, etag := resp.ContentLength, resp.Header.Get("Etag")
+	if size > 0 {
 		e.mu.Lock()
-		e.size = resp.ContentLength
+		e.size = size
 		e.cond.Broadcast()
 		e.mu.Unlock()
 	}
@@ -214,12 +210,147 @@ func (e *entry) fetch(ctx context.Context, w *os.File, newRequest func(context.C
 		})
 		defer stop()
 	}
+	for fails := 0; ; {
+		before := e.have()
+		werr, rerr := e.take(ctx, w, resp.Body, pace)
+		resp.Body.Close()
+		if werr != nil {
+			return werr
+		}
+		if rerr == nil || size > 0 && e.have() == size {
+			break // whole, however the connection ended
+		}
+		if e.have() > before {
+			fails = 0
+		}
+		// The rest, from where it was cut; asked again after a while, and
+		// a longer one, until something comes.
+		for resp = nil; resp == nil; {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if size <= 0 || fails >= len(resumeWaits) {
+				return &cutError{rerr}
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(resumeWaits[fails]):
+			}
+			fails++
+			var refused *answerError
+			if resp, err = e.rest(ctx, newRequest, size, etag); errors.As(err, &refused) && refused.final() {
+				return &cutError{err}
+			} else if err != nil {
+				rerr = err
+			}
+		}
+	}
+	if e.have() == 0 {
+		return errors.New("audio: the server sent an empty file")
+	}
+	return nil
+}
+
+// resumeWaits are how long a download that was cut waits before each time
+// it asks for the rest: half a minute in all, in which a Wi-Fi network
+// changes for another and a server restarts.
+var resumeWaits = []time.Duration{200 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
+
+// cutError is a download that ended before the file did. It is no
+// io.ErrUnexpectedEOF, which decoders take for the end of a song.
+type cutError struct{ err error }
+
+func (e *cutError) Error() string {
+	return "The connection was cut, and the rest of the song did not come (" + e.err.Error() + ")."
+}
+
+// Unwrap gives what stopped asking for the rest, as a server that is gone:
+// what cut the connection before says less than the above.
+func (e *cutError) Unwrap() error {
+	var asked *url.Error
+	if errors.As(e.err, &asked) {
+		return e.err
+	}
+	return nil
+}
+
+// answerError is an answer that is not the file.
+type answerError struct {
+	code   int
+	status string
+}
+
+func (e *answerError) Error() string { return "audio: the server answered " + e.status }
+
+// final reports whether asking again gives the same: the server refused,
+// rather than being in trouble or asked too often.
+func (e *answerError) final() bool {
+	return e.code >= 400 && e.code < 500 && e.code != http.StatusRequestTimeout && e.code != http.StatusTooManyRequests
+}
+
+func (e *entry) have() int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.n
+}
+
+// ask sends the request for the file, or for the range of it named.
+func (e *entry) ask(ctx context.Context, newRequest func(context.Context) (*http.Request, error), bytes string) (*http.Response, error) {
+	req, err := newRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if bytes != "" {
+		req.Header.Set("Range", bytes)
+	}
+	resp, err := e.c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		resp.Body.Close()
+		return nil, &answerError{resp.StatusCode, resp.Status}
+	}
+	return resp, nil
+}
+
+// rest asks for what is missing of a file of size bytes, and makes sure
+// that what comes continues what is here.
+func (e *entry) rest(ctx context.Context, newRequest func(context.Context) (*http.Request, error), size int64, etag string) (*http.Response, error) {
+	have := e.have()
+	resp, err := e.ask(ctx, newRequest, fmt.Sprintf("bytes=%d-", have))
+	if err != nil {
+		return nil, err
+	}
+	other := etag != "" && resp.Header.Get("Etag") != "" && resp.Header.Get("Etag") != etag
+	switch {
+	case other:
+	case resp.StatusCode == http.StatusPartialContent:
+		if resp.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", have, size-1, size) {
+			return resp, nil
+		}
+	case resp.ContentLength == size:
+		// All of it once more: what is here already is passed over.
+		if _, err := io.CopyN(io.Discard, resp.Body, have); err != nil {
+			resp.Body.Close()
+			return nil, err
+		}
+		return resp, nil
+	}
+	resp.Body.Close()
+	return nil, &answerError{http.StatusRequestedRangeNotSatisfiable, "with another file than the one it began"}
+}
+
+// take writes what comes of body to the file, no further ahead of what is
+// read than pace. It tells apart what failed: the disk, or the download.
+func (e *entry) take(ctx context.Context, w *os.File, body io.Reader, pace int64) (werr, rerr error) {
 	buf := make([]byte, 64<<10)
 	for {
-		n, err := resp.Body.Read(buf)
+		n, err := body.Read(buf)
 		if n > 0 {
 			if _, werr := w.Write(buf[:n]); werr != nil {
-				return werr
+				return werr, nil
 			}
 			e.mu.Lock()
 			e.n += int64(n)
@@ -230,19 +361,12 @@ func (e *entry) fetch(ctx context.Context, w *os.File, newRequest func(context.C
 			e.mu.Unlock()
 		}
 		if err == io.EOF {
-			break
+			return nil, nil
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	e.mu.Lock()
-	n := e.n
-	e.mu.Unlock()
-	if n == 0 {
-		return errors.New("audio: the server sent an empty file")
-	}
-	return nil
 }
 
 // pace is how many bytes a paced download keeps ahead of what is read,
@@ -553,6 +677,14 @@ func (f *File) Size() (int64, error) {
 		return e.n, nil
 	}
 	return e.size, nil
+}
+
+// failure returns why the download of the file ended early, nil while it
+// goes on and once the file is whole.
+func (f *File) failure() error {
+	f.e.mu.Lock()
+	defer f.e.mu.Unlock()
+	return f.e.err
 }
 
 // Progress returns the bytes downloaded and the size of the file, -1

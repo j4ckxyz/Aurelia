@@ -17,11 +17,14 @@
 package oto
 
 import (
+	stdcontext "context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jfreymuth/pulse"
 	"github.com/jfreymuth/pulse/proto"
@@ -99,9 +102,36 @@ func newPulseContext(sampleRate int, channelCount int, mux *mux.Mux, bufferSizeI
 		return nil, fmt.Errorf("oto: PulseAudio playback initialization failed: %w", err)
 	}
 	c.stream = stream
-	c.stream.Start()
+	// Start waits for the server to say that it plays, which one that goes
+	// away meanwhile never does.
+	started := make(chan struct{})
+	go func() {
+		c.stream.Start()
+		close(started)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		c.cond.L.Lock()
+		c.closed = true
+		c.cond.L.Unlock()
+		c.client.Close()
+		return nil, errors.New("oto: PulseAudio did not start to play")
+	}
 
 	return c, nil
+}
+
+// alive reports whether the server still answers. The
+// stream is not asked: a connection cut short leaves no error in it, and
+// it notes the others without a lock.
+func (c *pulseContext) alive() bool {
+	if c.err.Load() != nil {
+		return false
+	}
+	err := c.client.RawRequest(&proto.GetServerInfo{}, &proto.GetServerInfoReply{})
+	// One too busy to answer in time is still there.
+	return err == nil || errors.Is(err, stdcontext.DeadlineExceeded)
 }
 
 func (c *pulseContext) read(buf []float32) (int, error) {

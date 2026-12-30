@@ -333,7 +333,11 @@ func (a *App) clientOfKey(key string) *jellyfin.Client {
 }
 
 // spotifySong reports whether a song is Spotify's, which Spotify plays.
+// One of another's in a Jam is not, whatever its account would be here.
 func (a *App) spotifySong(s *library.Song) bool {
+	if a.foreign(s) {
+		return false
+	}
 	ac := a.songAccount(s)
 	return ac != nil && ac.sp != nil
 }

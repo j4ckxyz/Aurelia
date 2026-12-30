@@ -15,6 +15,9 @@ type outputState struct {
 	readAt  time.Time
 	reading bool
 	err     error
+	// checking is whether the sound server is being looked after.
+	checking  bool
+	checkedAt time.Time
 	// on is the output the engine was told to play on, "" for the default.
 	on string
 }
@@ -86,6 +89,30 @@ func (a *App) settleOutput() {
 // playing.
 func (a *App) outputMissing() bool {
 	return a.settings.OutputDevice != "" && a.player.engine != nil && a.output.on != a.settings.OutputDevice
+}
+
+// watchServer, every few seconds, sees that the system's sound server is
+// still there, and has the sound go on in the one that took its place
+// after a restart. It asks on another goroutine, which may have to wait.
+func (a *App) watchServer() {
+	e := a.player.engine
+	if e == nil || a.output.checking || time.Since(a.output.checkedAt) < 2*time.Second {
+		return
+	}
+	a.output.checking = true
+	go func() {
+		reopened, err := e.CheckDevice()
+		a.update(func() {
+			a.output.checking, a.output.checkedAt = false, time.Now()
+			if !reopened {
+				return
+			}
+			log.Print("the sound server went away and came back")
+			if err != nil {
+				a.output.on = "" // the default, until the one chosen is there again
+			}
+		})
+	}()
 }
 
 // watchOutput, every few seconds, goes back to the chosen output once it

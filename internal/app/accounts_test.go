@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -224,6 +225,10 @@ func TestAccountsMigrate(t *testing.T) {
 func TestSpotifyPlaysHere(t *testing.T) {
 	a, s := mixedApp(t)
 	a.settings.SpotifyHere = true
+	if !a.connectSong(a.lib.Song("divide-1")) {
+		t.Error("asked for and not set up, Spotify's songs have nothing to play them")
+	}
+	a.here.standIn = func(string) (*audio.File, error) { return nil, errors.New("a stand-in") }
 	p := a.player
 	q := []*library.Song{a.lib.Song("s1"), a.lib.Song("divide-1"), a.lib.Song("divide-2"), a.lib.Song("s2")}
 	p.play(q, 1)

@@ -512,6 +512,9 @@ func (c *context) SetDevice(deviceID string) error {
 	return nil
 }
 
+// Check has nothing to do here: the queue is rebuilt as Core Audio tells of a change.
+func (c *context) Check() (reopened bool, err error) { return false, nil }
+
 func (c *context) Err() error {
 	return c.err.Load()
 }

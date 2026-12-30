@@ -29,6 +29,10 @@ type Track struct {
 	// Groove is where the track is on a record of its album's, for vinyl
 	// playback; nil plays it as a single of its own.
 	Groove *Groove
+	// Elsewhere marks a track another program plays, beside the engine:
+	// the engine keeps its time, in silence, and opens no file. It is not
+	// crossfaded, which the other program knows nothing of.
+	Elsewhere bool
 }
 
 // EventKind says what happened.
@@ -60,6 +64,11 @@ type State struct {
 	Duration  time.Duration
 	// Loaded is the part of the track downloaded, from 0 to 1.
 	Loaded float64
+	// Run counts the times a track began or was moved in: it is another
+	// after each, also when the same track plays again. Heard is set once
+	// the device was given some of it.
+	Run   uint64
+	Heard bool
 }
 
 // ringFrames is the sound decoded ahead of the device, about a second
@@ -108,6 +117,7 @@ type Engine struct {
 	rhead  int // in frames
 	rlen   int
 	segs   []*segment
+	runs   uint64 // the segments made so far
 	paused bool
 	ended  bool
 	volume float64
@@ -124,6 +134,8 @@ type loadReq struct {
 // segment is a run of one track's frames in the ring.
 type segment struct {
 	id     string
+	run    uint64
+	track  *Track
 	groove *Groove
 	dur    time.Duration
 	file   *File
@@ -162,6 +174,9 @@ type source struct {
 	consumed int64
 	// done tells that the decoder gave its last frame.
 	done bool
+	// broken tells that the file failed on the way, which has been told:
+	// nothing more is read of it but after a seek.
+	broken bool
 	// zoneLen and zonePos are the length of the crossfade this track ends
 	// with and how far it is, in frames of the device; 0 before it begins.
 	zoneLen, zonePos int
@@ -174,6 +189,15 @@ func (s *source) step(in, out []float32) ([]float32, bool, error) {
 		return out, true, nil
 	}
 	n, err := s.dec.Read(in)
+	if err == io.EOF && s.file != nil {
+		// A file whose download was cut ends there for the decoder: that
+		// is not the end of the song, unless what is missing is silence
+		// to the ear.
+		short := s.total <= 0 || s.total-s.read > int64(s.dec.SampleRate())/2
+		if cut := s.file.failure(); cut != nil && short {
+			err = cut
+		}
+	}
 	if n > 0 {
 		s.read += int64(n)
 		buf := in[:2*n]
@@ -302,6 +326,17 @@ func (e *Engine) SetDevice(deviceID string) error {
 	return e.octx.SetDevice(deviceID)
 }
 
+// CheckDevice opens the sound card again if the system's sound server went
+// away, as when it is restarted, and reports whether it did; the error is
+// why the default plays in place of the device chosen. It may take a
+// second.
+func (e *Engine) CheckDevice() (reopened bool, err error) {
+	if e.octx == nil {
+		return false, nil
+	}
+	return e.octx.Check()
+}
+
 func (e *Engine) emit(ev Event) {
 	select {
 	case e.events <- ev:
@@ -320,7 +355,8 @@ func (e *Engine) Play(track *Track, at time.Duration) {
 	e.rhead, e.rlen = 0, 0
 	// The segment stands for the track until its sound comes, so that
 	// the state names it at once.
-	e.segs = []*segment{{id: track.ID, groove: track.Groove, dur: track.Duration, start: e.frames(at)}}
+	e.runs++
+	e.segs = []*segment{{id: track.ID, run: e.runs, track: track, groove: track.Groove, dur: track.Duration, start: e.frames(at)}}
 	if v := e.fx.vin; v != nil {
 		v.cue() // the needle is lifted, to drop where the track begins
 	}
@@ -361,10 +397,17 @@ func (e *Engine) SeekTo(to time.Duration) {
 	if head.dur > 0 && to > head.dur {
 		to = head.dur
 	}
+	var next *Track
+	if len(e.segs) > 1 {
+		if next = e.next; next == nil {
+			next = e.segs[1].track
+		}
+	}
 	e.gen++
 	e.ended = false
 	e.rhead, e.rlen = 0, 0
-	e.segs = []*segment{{id: head.id, groove: head.groove, dur: head.dur, file: head.file, start: e.frames(to)}}
+	e.runs++
+	e.segs = []*segment{{id: head.id, run: e.runs, track: head.track, groove: head.groove, dur: head.dur, file: head.file, start: e.frames(to)}}
 	if v := e.fx.vin; v != nil {
 		v.seek()
 	}
@@ -372,6 +415,11 @@ func (e *Engine) SeekTo(to time.Duration) {
 	case e.load != nil:
 		// The track has not begun: it begins there.
 		e.load.at = to
+	case next != nil:
+		// The pump is in the track after it already: it opens this one
+		// again, and that one after it.
+		e.load = &loadReq{track: head.track, at: to}
+		e.next = next
 	case e.loading != nil:
 		// The pump is opening it, which this interrupts: open it anew.
 		e.load = &loadReq{track: e.loading.track, at: to}
@@ -445,6 +493,13 @@ func (e *Engine) SetVolume(v float64) {
 	e.volume = v
 	e.mu.Unlock()
 	e.player.SetVolume(v * v * v)
+}
+
+// Volume is the volume set last.
+func (e *Engine) Volume() float64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.volume
 }
 
 // SetEffects sets the equalizer, the mono and the balance: heard at once.
@@ -530,6 +585,10 @@ func (e *Engine) State() State {
 	}
 	head := e.segs[0]
 	st.TrackID, st.Duration = head.id, head.dur
+	st.Run, st.Heard = head.run, head.played > 0
+	if head.track.Elsewhere {
+		st.Loaded = 1
+	}
 	pos := head.start + head.played
 	if head.played > 0 {
 		// What the device holds is not heard yet.
@@ -713,7 +772,8 @@ func (e *Engine) pump() {
 				cur.close()
 				cur, nxt = nxt, nil
 				e.next, e.nextFile = nil, nil
-				cur.seg = &segment{id: cur.track.ID, groove: cur.track.Groove, dur: cur.track.Duration, file: cur.file, start: cur.consumed}
+				e.runs++
+				cur.seg = &segment{id: cur.track.ID, run: e.runs, track: cur.track, groove: cur.track.Groove, dur: cur.track.Duration, file: cur.file, start: cur.consumed}
 				e.segs = append(e.segs, cur.seg)
 				e.pumpFile = cur.file
 				continue
@@ -721,7 +781,7 @@ func (e *Engine) pump() {
 			if playing && cur.eof && e.next == nil && !e.ended {
 				e.ended = true // Read tells once the ring is empty
 			}
-			if playing && !cur.eof && ringFrames-e.rlen >= cur.need {
+			if playing && !cur.eof && !cur.broken && ringFrames-e.rlen >= cur.need {
 				decode = true
 				break
 			}
@@ -769,7 +829,9 @@ func (e *Engine) pump() {
 			if cur == nil {
 				continue
 			}
-			cur.file.Resume()
+			if cur.file != nil {
+				cur.file.Resume()
+			}
 			if err := e.seekSource(cur, seekTo); err != nil {
 				e.fail(cur.track.ID, gen, err)
 				continue
@@ -815,6 +877,7 @@ func (e *Engine) pump() {
 					if errors.Is(err, ErrAborted) {
 						continue // a new request waits
 					}
+					cur.broken = true
 					e.fail(cur.track.ID, gen, err)
 					continue
 				}
@@ -847,7 +910,7 @@ func (e *Engine) fadeInto(cur, nxt *source, in, out []float32, xf int) []float32
 	frames := len(out) / 2
 	if cur.zoneLen == 0 {
 		left := cur.leftOut(e.rate)
-		if left < 0 || nxt == nil || nxt.track.NoFade || left+frames > xf {
+		if left < 0 || nxt == nil || nxt.track.NoFade || nxt.track.Elsewhere || cur.track.Elsewhere || left+frames > xf {
 			return out
 		}
 		cur.zoneLen = max(left+frames, 1)
@@ -907,6 +970,12 @@ func (e *Engine) push(samples []float32, seg *segment) {
 // open opens a track for the pump, which registers its file so that a new
 // request can interrupt its reads.
 func (e *Engine) open(t *Track, gen uint64, normalize bool, level float64) (*source, error) {
+	if t.Elsewhere {
+		e.mu.Lock()
+		e.pumpFile = nil
+		e.mu.Unlock()
+		return e.newSource(t, nil, false, 0)
+	}
 	f, err := t.Open()
 	if err != nil {
 		return nil, err
@@ -924,6 +993,9 @@ func (e *Engine) open(t *Track, gen uint64, normalize bool, level float64) (*sou
 
 // openNext opens the track to play after the current one.
 func (e *Engine) openNext(t *Track, gen uint64, normalize bool, level float64) (*source, error) {
+	if t.Elsewhere {
+		return e.newSource(t, nil, false, 0)
+	}
 	f, err := t.Open()
 	if err != nil {
 		return nil, err
@@ -940,8 +1012,13 @@ func (e *Engine) openNext(t *Track, gen uint64, normalize bool, level float64) (
 }
 
 func (e *Engine) newSource(t *Track, f *File, normalize bool, level float64) (*source, error) {
-	dec, err := openDecoder(f, t.Duration.Seconds())
-	if err != nil {
+	var dec decoder
+	var err error
+	if t.Elsewhere {
+		if dec, err = newQuiet(e.rate, t.Duration); err != nil {
+			return nil, err
+		}
+	} else if dec, err = openDecoder(f, t.Duration.Seconds()); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -972,6 +1049,7 @@ func (e *Engine) seekSource(src *source, to time.Duration) error {
 	// Where the track is now, and no crossfade begun.
 	src.read = int64(to.Seconds() * float64(src.dec.SampleRate()))
 	src.zoneLen, src.zonePos, src.pend, src.done = 0, 0, src.pend[:0], false
+	src.broken = false
 	return nil
 }
 

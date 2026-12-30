@@ -175,7 +175,7 @@ func (a *App) playerMore(c *ui.Context, tight bool) {
 			m.Separator()
 		}
 		m.Submenu("Sleep Timer", a.sleepMenu)
-		if (a.settings.Jam || a.jam.in()) && a.hasJellyfin() {
+		if (a.settings.Jam || a.jam.in()) && a.signedIn() {
 			if m.Item("Jam…").Chosen() {
 				a.openJam()
 			}

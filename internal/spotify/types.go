@@ -234,6 +234,21 @@ func ImageURL(tag string, px int) string {
 	return best
 }
 
+// ValidID reports whether an ID is of the form of Spotify's: 22 letters
+// and digits.
+func ValidID(id string) bool {
+	if len(id) != 22 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
 // URIs of things, from their IDs.
 func TrackURI(id string) string    { return "spotify:track:" + id }
 func AlbumURI(id string) string    { return "spotify:album:" + id }

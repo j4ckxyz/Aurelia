@@ -597,6 +597,9 @@ func (a *App) mirrorSpotify(state *spotify.PlaybackState, queue *spotify.Queue) 
 		return
 	}
 	if f == nil {
+		if a.jam.in() {
+			return // the Jam is what plays here
+		}
 		if cur := p.current(); cur != nil && !a.connectSong(cur) {
 			return // a server's queue is here, which Spotify does not take
 		}
@@ -835,9 +838,21 @@ func (p *player) spotifyPlay(at time.Duration) {
 // playContext has Spotify play a playlist whole, as one whose songs it
 // does not tell: from its start, or shuffled.
 func (a *App) playContext(uri string, shuffled bool) {
+	if a.jam.in() {
+		a.toast("Spotify does not tell this playlist's songs, so it can't play in a Jam")
+		return
+	}
 	a.spotifyDevice(func() {
 		p := a.player
 		f := p.far
+		if p.track != nil {
+			// What played here stops.
+			p.reportStop()
+			if p.engine != nil {
+				p.engine.Stop()
+			}
+			p.track, p.next, p.nextIndex = nil, nil, -1
+		}
 		p.paused, p.finished = false, false
 		f.position, f.at = 0, time.Now()
 		f.dev.Playing, f.queueKey = &jellyfin.DevicePlaying{}, "spotify"
@@ -923,7 +938,17 @@ func (a *App) spotifyPlayOn(d spotify.Device) {
 	}
 	playing := f != nil && f.dev.Playing != nil
 	resume := p.playing()
+	st := p.state()
+	here := f == nil && resume && p.track != nil
 	if f == nil {
+		if p.track != nil {
+			// What plays here goes on there.
+			p.reportStop()
+			if p.engine != nil {
+				p.engine.Stop()
+			}
+			p.track, p.next, p.nextIndex = nil, nil, -1
+		}
 		f = &far{spot: true, volume: -1, at: time.Now()}
 		p.far = f
 		p.cold = false
@@ -939,6 +964,10 @@ func (a *App) spotifyPlayOn(d spotify.Device) {
 		a.spotifySend("move the music", func(ctx context.Context, sc *spotify.Client, dev string) error {
 			return sc.Transfer(ctx, dev, resume)
 		})
+	} else if cur := p.current(); here && cur != nil && a.spotifySong(cur) {
+		p.farPlay(st.Position)
+	} else {
+		f.position = st.Position
 	}
 	a.toast("Playing on " + d.Name)
 }
@@ -948,7 +977,7 @@ func (a *App) spotifyPlayOn(d spotify.Device) {
 func (a *App) spotifyDeviceMenu(m *ui.Menu) {
 	f := a.player.far
 	a.refreshSpotifyDevices()
-	if a.settings.SpotifyHere {
+	if a.playsSpotify() {
 		// Aurelia plays Spotify's songs too.
 		if m.Item("This Computer").Checked(f == nil).Chosen() && f != nil {
 			a.spotifyToHere()
@@ -957,8 +986,8 @@ func (a *App) spotifyDeviceMenu(m *ui.Menu) {
 	}
 	shown := 0
 	for _, d := range a.spotty.devices {
-		if d.ID == "" || d.IsRestricted {
-			continue
+		if d.ID == "" || d.IsRestricted || d.Name == soloistName() && a.playsSpotify() {
+			continue // or this computer, by its other name
 		}
 		shown++
 		if m.Item(d.Name).Checked(f != nil && f.dev.ID == d.ID).Chosen() {
