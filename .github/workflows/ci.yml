@@ -1,9 +1,14 @@
+# The tests, on every platform. They run when a new version is released
+# (release.yml), which waits for them, and when asked for: from the
+# Actions tab, or with "gh workflow run ci.yml --ref <branch>".
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -25,9 +30,9 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          GOOS=linux go vet . && GOOS=linux go build ./...
-          GOOS=windows go vet . && GOOS=windows go build ./...
-          GOOS=darwin go vet . && GOOS=darwin go build ./...
+          GOOS=linux go vet ./... && GOOS=linux go build ./...
+          GOOS=windows go vet ./... && GOOS=windows go build ./...
+          GOOS=darwin go vet ./... && GOOS=darwin go build ./...
       - name: Test
         if: runner.os != 'Linux'
         run: go test ./...
@@ -68,9 +73,9 @@ jobs:
           AURELIA_REQUIRE_SMTC: "1"
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            dbus-run-session -- go test . -run 'MPRIS|SystemMediaControls|TypedEventHandler' -v
+            dbus-run-session -- go test ./internal/app ./internal/winrt -run 'MPRIS|SystemMediaControls|TypedEventHandler' -v
           else
-            go test . -run 'MPRIS|SystemMediaControls|TypedEventHandler' -v
+            go test ./internal/app ./internal/winrt -run 'MPRIS|SystemMediaControls|TypedEventHandler' -v
           fi
 
   relay:
