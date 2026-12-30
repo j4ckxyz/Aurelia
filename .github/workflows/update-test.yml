@@ -1,18 +1,16 @@
 # Checks, on a real macOS, Windows and Linux, that an installed Aurelia
 # replaces itself with a newer version, and that opened signed in it
 # offers one, updates and reopens by itself: tools/update-test.sh.
+# It runs when a new version is released (release.yml), which waits for
+# it, and when asked for from the Actions tab.
 name: Update test
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - update.go
-      - debug.go
-      - tools/update-test.sh
-      - go.mod
-      - .github/workflows/update-test.yml
+
+permissions:
+  contents: read
 
 jobs:
   update:

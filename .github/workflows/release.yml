@@ -1,9 +1,14 @@
-# Releases a new version when mygo.json names one: builds the apps of
-# every platform, signs their updates, and publishes them as a GitHub
-# release, from which installed apps update themselves.
+# Releases a new version when mygo.json names one: tests it, builds the
+# apps of every platform, signs their updates, and publishes them as a
+# GitHub release, from which installed apps update themselves. Nothing is
+# published unless every test passed. This is the only workflow a push
+# starts, and only a push to main that changes mygo.json.
 #
 # To release: set "version" in mygo.json, describe it under a heading of
 # its number in CHANGELOG.md, and push to main.
+#
+# When a test or a build fails, push the fix to main and run this from
+# the Actions tab ("Run workflow"): the version goes out as main then is.
 name: Release
 
 on:
@@ -52,11 +57,26 @@ jobs:
             exit 1
           fi
           # A draft, which the builds upload to, and which is published
-          # once every platform is there.
-          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          # once every platform is there and the tests have passed. One left
+          # by a run that failed is taken over, for the commit of this run.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --notes "$notes"
+          else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
               --title "Aurelia $version" --notes "$notes"
           fi
+
+  test:
+    name: Test
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  update-test:
+    name: Update test
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/update-test.yml
 
   build:
     name: ${{ matrix.name }}
@@ -121,7 +141,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [version, build]
+    needs: [version, test, update-test, build]
     runs-on: ubuntu-latest
     steps:
       - name: Publish the release

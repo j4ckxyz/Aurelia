@@ -67,7 +67,7 @@ Listening together on one network, as Spotify's Jams: the host's queue
 is everyone's, each plays it on their own computer with their own sound
 settings, and songs a guest's server lacks play from whoever has them,
 as a DS game is played from one copy. Built, with tests
-(`internal/jam`, `jam_app_test.go`); run in the app on Linux, three
+(`internal/jam`, `internal/app/jam_test.go`); run in the app on Linux, three
 copies at once under Xvfb against two stand-in Jellyfin servers, with the
 real sound engine on PipeWire's null sink. What was seen there is ticked.
 
@@ -105,8 +105,8 @@ real sound engine on PipeWire's null sink. What was seen there is ticked.
 The Jam's dialog lists the devices of the tailnet that run Aurelia, to
 invite or join; invites reach devices whose Jams are off; who is who is
 Tailscale's WhoIs. Built on Jams (`internal/tailnet`, `internal/jam`'s
-door, `tailnet.go`), with tests against a fake of Tailscale
-(`internal/tailnet`, `internal/jam/door_test.go`, `tailnet_app_test.go`).
+door, `internal/app/tailnet.go`), with tests against a fake of Tailscale
+(`internal/tailnet`, `internal/jam/door_test.go`, `internal/app/tailnet_test.go`).
 The client library adds about 1.3 MB to the app (pinned at v1.102.5,
 which needs no newer Go). Run in the app on Linux against this computer's
 real Tailscale (1.104.5): what was seen there is ticked.
@@ -175,6 +175,12 @@ real Tailscale (1.104.5): what was seen there is ticked.
 
 ### Found on the way
 
+- [ ] Playing Spotify in Aurelia ends the app as it connects, in 0.12.0
+      (found 2026-12-30): go-librespot's `NewHttpClient` takes
+      `http.DefaultTransport` for an `*http.Transport`, which Aurelia
+      replaces with its own (`internal/network`), and the panic is on a
+      goroutine nothing recovers. Seen in a test calling
+      `spotplay.Connect` from the app's package; not yet fixed.
 - [ ] Search's shortcuts ("/" and Cmd+K) focus the field's box, not its
       text, so typing goes nowhere: `ui.SearchField`'s `Focus` in mygo.
 - [ ] A FLAC of more than two channels plays only its front left and
@@ -238,7 +244,7 @@ real Tailscale (1.104.5): what was seen there is ticked.
         where no sound card exists: no one has played through it yet.
 - [ ] Vinyl: the music as if from its album's record (asked 2026-11-21).
       Built, with tests in `internal/audio/vinyl_test.go` and
-      `vinyl_test.go`; not yet heard in the app, so it stays here until
+      `internal/app/vinyl_test.go`; not yet heard in the app, so it stays here until
       it is.
   - [x] A groove traced as it is in life, not noise laid over: the music
         cut with the RIAA curve into a 45/45 groove, worn by the old

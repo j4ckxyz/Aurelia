@@ -1,16 +1,14 @@
 # Runs the install commands of the README on a real macOS, Linux and
 # Windows, against the latest release, and checks that the app they
-# install runs.
+# install runs. A release runs it once it is published (release.yml);
+# after a change to the scripts alone, run it from the Actions tab.
 name: Install test
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - install.sh
-      - install.ps1
-      - .github/workflows/install-test.yml
+
+permissions:
+  contents: read
 
 jobs:
   unix:
