@@ -123,7 +123,12 @@ plain_http
 
 # publish serves the build in $dir as the update, its list naming http.
 publish() {
-  [ -n "$server" ] && kill "$server" 2>/dev/null || true
+  if [ -n "$server" ]; then
+    # Gone for good, not going: else it may take the first question, and
+    # cut the next off.
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
   "$python" - "$dir" "$port" <<'PY'
 import glob, sys
 for path in glob.glob(sys.argv[1] + "/update-*.json"):
@@ -133,11 +138,13 @@ PY
   "$python" -m http.server "$port" --bind 127.0.0.1 --directory "$dir" > "$work/server.log" 2>&1 &
   server=$!
   feed="http://127.0.0.1:$port/update-$os-$arch.json"
+  rm -f "$work/feed.json"
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    curl -fsS -m 5 "$feed" > /dev/null 2>&1 && break
+    curl -fsS -m 5 -o "$work/feed.json" "$feed" 2> /dev/null && break
+    rm -f "$work/feed.json"
     sleep 1
   done
-  curl -fsS -m 5 "$feed" || { echo "the update is not served at $feed"; cat "$work/server.log"; exit 1; }
+  cat "$work/feed.json" || { echo "the update is not served at $feed"; cat "$work/server.log"; exit 1; }
   echo
 }
 

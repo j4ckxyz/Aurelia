@@ -29,12 +29,33 @@ func testApp(t *testing.T) *App {
 	return testAppWith(t, http.NotFoundHandler())
 }
 
+// appDir is a directory for an app's files. Not t.TempDir: an engine that
+// was closed lets go of its files a moment later, and Windows deletes no
+// file that is open, which is no failure of the test.
+func appDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "aurelia-app-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for range 20 {
+			if err = os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Log("left behind: ", err)
+	})
+	return dir
+}
+
 // testAppWith is testApp with a server that answers as handler does.
 func testAppWith(t *testing.T, handler http.Handler) *App {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	dir := t.TempDir()
+	dir := appDir(t)
 	a := newApp(dirs{data: dir, cache: filepath.Join(dir, "cache")}, true)
 	// The tests are of what the pages hold, not of how they come in: a
 	// page that is still moving in is a few points low in its first frame.

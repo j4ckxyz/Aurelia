@@ -158,7 +158,12 @@ func TestSoloistEnds(t *testing.T) {
 	songs[0].Seconds, songs[1].Seconds = 1.2, 6 // the second is shorter than the library has it
 	p := a.player
 	p.play(songs, 0)
-	ticking(t, []*App{a}, "the second song", func() bool { return p.index == 1 && inStep(s, a, spot[1].ID, 60*time.Millisecond) })
+	// The engine may be moved toward the song's real end as soon as it
+	// begins, so it is not asked to be where Soloist is.
+	ticking(t, []*App{a}, "the second song", func() bool {
+		uri, status, _, _ := s.Doing()
+		return p.index == 1 && uri == "spotify:track:"+spot[1].ID && status == "playing"
+	})
 	began := time.Now()
 	ticking(t, []*App{a}, "the end", func() bool { return p.finished })
 	if took := time.Since(began); took > 3*time.Second {
