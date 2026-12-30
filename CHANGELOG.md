@@ -1,5 +1,36 @@
 # Changes
 
+## 0.13.0
+
+- Play Spotify in Aurelia works again, for Spotify Premium. Spotify has
+  stopped giving most accounts the songs the way 0.12.0 asked for them,
+  so Spotify's own player for other programs, Soloist, now makes the
+  sound: Settings ▸ Playback ▸ Play Spotify in Aurelia leads through
+  setting it up, once, in three steps. Spotify's songs then play here in
+  one queue with your others. The equalizer, crossfade, spatial audio and
+  the choice of output do not reach them.
+- Spotify's songs in Jams: everyone who has set it up hears them, in
+  step, each from their own Spotify Premium. For the others those songs
+  are silent.
+- Jams are safer: an invite carries a secret that the relay is never
+  told, and someone who comes through the relay with the code alone waits
+  for the host's yes. A guest could make the host's app close; no more.
+  **Everyone in a Jam needs 0.13.0.**
+- Jams through the relay bring guests the host's songs and pictures,
+  which they did not.
+- Downloads and settings survive damage to the files that list them. A
+  damaged list used to delete every download.
+- With the window closed to the tray, on Windows and Linux, the music
+  plays on past the next song, and Show Aurelia brings the window back.
+- When the connection is cut in the middle of a song, the rest is fetched
+  once it is back, in place of skipping to the next song.
+- On Linux, the sound comes back by itself after the sound server
+  restarts.
+- A damaged Ogg file, or a move past the end of an MP3 shorter than the
+  server says, no longer closes the app.
+- Moving in the last second of a song no longer moves the next one.
+- Moving Spotify's songs to another device stops them here.
+
 ## 0.12.0
 
 - Play Spotify in Aurelia, opt-in: Settings ▸ Playback ▸ Play Spotify

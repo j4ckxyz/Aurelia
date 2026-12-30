@@ -14,6 +14,10 @@
 // it plays, and the songs of a guest the host itself fetches from that
 // guest: the guest uploads them to the host as it is asked, over a
 // connection of its own, so that nothing need reach a guest from outside.
+//
+// A song of Spotify's is of the server SpotifyServer, the same for all.
+// It never goes over a Jam: each plays it from Spotify, with an account
+// of their own.
 package jam
 
 import (
@@ -28,8 +32,9 @@ import (
 )
 
 // Proto is the version of the protocol. A host turns away guests of
-// another version, who would misread it.
-const Proto = 1
+// another version, who would misread it. 2 has songs of Spotify's, and
+// invites through a relay with a secret of their own.
+const Proto = 2
 
 // Ports: the host listens for connections on TCPPort, or another when
 // that one is taken, and for the broadcasts of guests on UDPPort.
@@ -88,6 +93,9 @@ type Hello struct {
 	Server string `json:"server,omitempty"` // the ID of its Jellyfin server
 	Code   string `json:"code,omitempty"`
 	Token  string `json:"token,omitempty"` // of the connection before, to come back
+	// Secret is the invite's, which lets a guest in through a relay: the
+	// relay knows the code, and this it does not.
+	Secret string `json:"secret,omitempty"`
 }
 
 // Member is someone in the Jam.
@@ -139,6 +147,9 @@ type Song struct {
 	library.Song
 }
 
+// SpotifyServer is the server of Spotify's songs.
+const SpotifyServer = "spotify"
+
 // Key names a song across servers.
 func Key(server, id string) string { return server + "/" + id }
 
@@ -181,6 +192,9 @@ type State struct {
 	// Control lets guests play, pause, skip, seek and change the queue;
 	// without it they only add songs.
 	Control bool `json:"control,omitempty"`
+	// Spotify is set while the host plays Spotify's songs, which guests
+	// may then add.
+	Spotify bool `json:"spotify,omitempty"`
 	// Log is what was done in the Jam, and by whom, the latest last.
 	Log []Event `json:"log,omitempty"`
 }

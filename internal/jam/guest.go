@@ -85,6 +85,9 @@ func Join(ctx context.Context, addr string, hello Hello, hs Handlers) (*Guest, e
 		if addr, err = pinned(ctx, addr); err != nil {
 			return nil, err
 		}
+		// Only there: to whoever is at an address of the network, which
+		// may not be the host, the secret is not told.
+		hello.Secret = relaySecret(addr)
 	}
 	g := &Guest{Handlers: hs, addr: addr, hello: hello, out: make(chan Msg, 64)}
 	conn, err := g.dial(ctx, hello, hs.Waiting)
@@ -256,6 +259,9 @@ func (g *Guest) session(conn *websocket.Conn) (why string, ended bool) {
 		switch msg.T {
 		case tState:
 			if msg.State != nil && g.OnState != nil {
+				for i := range msg.State.Queue {
+					msg.State.Queue[i].Song.clean()
+				}
 				g.OnState(msg.State)
 			}
 		case tPong:

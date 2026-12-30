@@ -47,16 +47,29 @@ func (a *App) debugHook() {
 func (a *App) debug(dir, line string) {
 	verb, arg, _ := strings.Cut(line, " ")
 	win := a.win
-	if win == nil {
+	if !a.opened.Load() {
 		return
 	}
 	// do runs fn on the interface's goroutine and waits for it.
 	do := func(fn func()) {
 		done := make(chan struct{})
-		win.Update(func() { fn(); close(done) })
+		a.update(func() { fn(); close(done) })
 		<-done
 	}
+	if win == nil && (verb == "shot" || verb == "minisize" || verb == "size") {
+		return // the window is closed to the tray
+	}
 	switch verb {
+	case "window":
+		// "window close" closes it as its button does; "window show" is
+		// the tray's Show Aurelia.
+		do(func() {
+			if arg == "show" {
+				a.show()
+			} else if a.win != nil {
+				a.win.Close()
+			}
+		})
 	case "shot":
 		time.Sleep(150 * time.Millisecond)
 		// "shot mini.png" of a name beginning with mini is of the small

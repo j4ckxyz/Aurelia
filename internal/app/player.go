@@ -157,6 +157,12 @@ func (p *player) state() audio.State {
 		st = p.engine.State()
 	}
 	st.Paused = p.paused || p.finished
+	if p.track != nil && p.track.Elsewhere {
+		st.Buffering = p.app.voiceBusy() // the engine's silence is always there
+		if at, ok := p.app.voiceAt(); ok {
+			st.Position = min(at, st.Duration)
+		}
+	}
 	if st.Duration == 0 {
 		st.Duration = song.Duration()
 	}
@@ -573,6 +579,10 @@ func (p *player) onEvent(ev audio.Event) {
 	case audio.Failed:
 		cur := p.current()
 		if cur == nil || ev.TrackID != cur.ID {
+			return
+		}
+		if p.app.jamGuest() {
+			p.app.jamFailed(cur, ev.Err)
 			return
 		}
 		p.app.toastError("Could not play "+cur.Name, ev.Err)

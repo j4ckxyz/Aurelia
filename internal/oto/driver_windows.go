@@ -102,6 +102,10 @@ func (c *context) Resume() error {
 	return nil
 }
 
+// Check has nothing to do here: Windows moves the sound itself, and WASAPI is opened again as it
+// goes (restart).
+func (c *context) Check() (reopened bool, err error) { return false, nil }
+
 func (c *context) Err() error {
 	if err := c.err.Load(); err != nil {
 		return err

@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -52,12 +53,34 @@ const pinPrefix = "pin-sha256="
 // otherwise go on being used, whatever the settings say.
 var network = &switchTransport{}
 
+// routes are the names that are asked for another way: see Route.
+var routes sync.Map // suffix of the name → http.RoundTripper
+
+// Route has the requests to names that end in suffix made by rt, whoever
+// of the app makes them: names of the app's own, as those of the tunnels
+// to a Jam's host, which no network knows, and which must not be asked of
+// one, nor of a proxy.
+func Route(suffix string, rt http.RoundTripper) { routes.Store(suffix, rt) }
+
+func routed(host string) (rt http.RoundTripper) {
+	routes.Range(func(suffix, v any) bool {
+		if strings.HasSuffix(host, suffix.(string)) {
+			rt = v.(http.RoundTripper)
+		}
+		return rt == nil
+	})
+	return rt
+}
+
 type switchTransport struct {
 	base *http.Transport // the default transport, as Go makes it
 	cur  atomic.Pointer[http.Transport]
 }
 
 func (t *switchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if rt := routed(req.URL.Hostname()); rt != nil {
+		return rt.RoundTrip(req)
+	}
 	// Say who asks. A request under the name of Go's library looks like
 	// a script's: a server behind Cloudflare turns it away when it comes
 	// from a hosting company's address, as through a proxy it does.
@@ -81,6 +104,10 @@ func (t *switchTransport) renew() {
 	// A connection that is not made soon is not going to be: giving up
 	// before the request does tells which step of the way does not answer.
 	fresh.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	// A connection whose way went away, as when the computer slept, is
+	// told by a ping it does not answer: requests would otherwise go on
+	// being sent on it, each to time out.
+	fresh.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second}
 	if u, pin := proxy.Load(), proxyPin.Load(); u != nil && pin != nil && u.Scheme == "https" {
 		fresh.DialTLSContext = pinnedDialer(u.Host, *pin)
 	}

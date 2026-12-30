@@ -25,8 +25,8 @@ their own.
   is a tunnel: the relay passes its bytes on to the host as they are.
 - **Inside the tunnel, the guest and the host speak TLS.** Each Jam has a
   key of its own, made when it starts. The invite carries the key's
-  fingerprint:
-  `aurelia://jam/192.168.1.20:47475/K7QX4R?via=https://your-relay/v2/r/<room>#<fingerprint>`.
+  fingerprint, and a secret of the Jam's:
+  `aurelia://jam/192.168.1.20:47475/K7QX4R?via=https://your-relay/v2/r/<room>#<fingerprint>.<secret>`.
   The guest checks the host's key against it. The relay cannot read or
   change what goes through, and a relay that answered as the host would
   be found out before anything is said to it.
@@ -34,8 +34,9 @@ their own.
   room and the host's fingerprint as the host registered them. A Jam
   joined that way is only as private as the relay is trustworthy. An
   invite does not rely on the relay.
-- Guests need no key. What lets them in is the same as on a local
-  network: the Jam's code, or the host's yes.
+- Guests need no key. The invite's secret, which the relay is never told,
+  lets them in. The relay knows the code, so through it the code alone
+  does not: the host is asked.
 
 The relay sees who connects, when, and how much. It never sees what is
 said, nor what plays.

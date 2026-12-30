@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	librespot "github.com/devgianlu/go-librespot"
+	librespotaudio "github.com/devgianlu/go-librespot/audio"
 	downloadpb "github.com/devgianlu/go-librespot/proto/spotify/download"
 	extmetadatapb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata"
 	audiofilespb "github.com/devgianlu/go-librespot/proto/spotify/extendedmetadata/audiofiles"
@@ -32,6 +33,11 @@ type Stream struct {
 // ErrUnavailable is returned for a song Spotify does not play in the
 // account's country, or has no file of that Aurelia plays.
 var ErrUnavailable = errors.New("spotplay: Spotify has no file of this song to play here")
+
+// ErrRefused is returned when Spotify does not give the key of a song.
+// It is ending this way of playing: only accounts that have used it within
+// the last year are still given keys.
+var ErrRefused = errors.New("Spotify no longer lets this account play this way: set up Spotify's player, in Play Spotify in Aurelia, in Settings")
 
 // Song finds the file of the song of a Spotify ID (base 62, as in its
 // URI) and its key.
@@ -69,6 +75,10 @@ func (p *Player) Song(ctx context.Context, id string) (*Stream, error) {
 		return nil, ErrUnavailable
 	}
 	key, err := p.keys.Request(ctx, playID.Id(), file.FileId)
+	var refused *librespotaudio.KeyProviderError
+	if errors.As(err, &refused) {
+		return nil, ErrRefused
+	}
 	if err != nil {
 		return nil, fmt.Errorf("spotplay: the song's key: %w", err)
 	}

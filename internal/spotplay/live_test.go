@@ -27,7 +27,7 @@ func TestLiveServers(t *testing.T) {
 	live(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := newClient()
 	tok, err := clientToken(ctx, client, NewDeviceID())
 	if err != nil || tok == "" {
 		t.Fatalf("client token: %q, %v", tok, err)

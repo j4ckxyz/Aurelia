@@ -144,7 +144,7 @@ func (a *App) settingsPage(c *ui.Context) {
 			if a.hasSpotify() {
 				a.spotHereCard(c)
 			}
-			if a.isSpotify() && !a.settings.SpotifyHere {
+			if a.isSpotify() && !a.playsSpotify() {
 				a.spotifyPlaybackCard(c)
 			} else {
 				a.card(c, func() {
@@ -411,7 +411,7 @@ func (a *App) settingsPage(c *ui.Context) {
 
 			a.settingsHead(c, "About")
 			a.card(c, func() {
-				a.setting(c, "About Aurelia", "A native music player for Jellyfin, and for Spotify in beta, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license; the Jellyfin and Spotify marks by Simple Icons, CC0. Spotify in Aurelia by go-librespot. Aurelia is free software under the GPL-3.0, and is not affiliated with the Jellyfin project or with Spotify.", nil2)
+				a.setting(c, "About Aurelia", "A native music player for Jellyfin, and for Spotify in beta, built with MyGo "+mygo.Version+". Icons by Lucide, under the ISC license; the Jellyfin and Spotify marks by Simple Icons, CC0. Spotify in Aurelia by Spotify Soloist and go-librespot. Aurelia is free software under the GPL-3.0, and is not affiliated with the Jellyfin project or with Spotify.", nil2)
 			})
 		})
 	})

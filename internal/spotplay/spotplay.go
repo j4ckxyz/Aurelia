@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	librespot "github.com/devgianlu/go-librespot"
 	"github.com/devgianlu/go-librespot/ap"
@@ -75,9 +76,15 @@ func Connect(ctx context.Context, c Credentials) (*Player, error) {
 	})
 }
 
+// newClient makes the client of everything asked of Spotify over HTTP. It
+// goes by the default transport, whatever that is: Aurelia puts its own
+// there, which goes through the proxy of the settings. go-librespot's
+// NewHttpClient takes it for an *http.Transport, and panics.
+func newClient() *http.Client { return &http.Client{Timeout: 30 * time.Second} }
+
 // connect makes a player, signed in to the access point by login.
 func connect(ctx context.Context, deviceID string, login func(*ap.Accesspoint) error) (*Player, error) {
-	p := &Player{client: librespot.NewHttpClient()}
+	p := &Player{client: newClient()}
 	token, err := clientToken(ctx, p.client, deviceID)
 	if err != nil {
 		return nil, fmt.Errorf("spotplay: %w", err)

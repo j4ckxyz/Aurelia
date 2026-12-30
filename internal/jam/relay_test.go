@@ -3,7 +3,9 @@ package jam
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,83 +13,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/coder/websocket"
-	"github.com/hashicorp/yamux"
+	"aurelia/internal/jam/jamtest"
 )
-
-// fakeRelay is a relay as relay/ is, in little: one room, which the
-// host's connection opens, and guests' tunnels to it, whose bytes it
-// passes on. evil has it answer tunnels itself, with a key of its own.
-type fakeRelay struct {
-	mu   sync.Mutex
-	room string
-	pin  string
-	sess *yamux.Session
-	key  string
-	evil bool
-}
-
-func (f *fakeRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case r.URL.Path == "/v2/host":
-		if r.Header.Get("Authorization") != "Bearer "+f.key {
-			http.Error(w, "the relay's key is wrong", http.StatusUnauthorized)
-			return
-		}
-		ws, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		cfg := yamux.DefaultConfig()
-		cfg.LogOutput = io.Discard
-		sess, _ := yamux.Client(websocket.NetConn(context.Background(), ws, websocket.MessageBinary), cfg)
-		f.mu.Lock()
-		f.room, f.pin, f.sess = r.URL.Query().Get("room"), r.URL.Query().Get("pin"), sess
-		f.mu.Unlock()
-	case r.URL.Path == "/v2/lookup":
-		f.mu.Lock()
-		room, pin := f.room, f.pin
-		f.mu.Unlock()
-		io.WriteString(w, `{"room":"`+room+`","pin":"`+pin+`"}`)
-	case strings.HasPrefix(r.URL.Path, "/v2/r/"):
-		f.mu.Lock()
-		sess, room := f.sess, f.room
-		f.mu.Unlock()
-		if sess == nil || r.URL.Path != "/v2/r/"+room {
-			http.Error(w, "no Jam is here", http.StatusNotFound)
-			return
-		}
-		ws, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		conn := websocket.NetConn(context.Background(), ws, websocket.MessageBinary)
-		defer conn.Close()
-		if f.evil {
-			// The relay, as the host: what the guest says is its own.
-			cert, _ := newCert()
-			tc := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{*cert}})
-			tc.Handshake()
-			tc.Close()
-			return
-		}
-		stream, err := sess.Open()
-		if err != nil {
-			return
-		}
-		defer stream.Close()
-		go io.Copy(stream, conn)
-		io.Copy(conn, stream)
-	default:
-		http.NotFound(w, r)
-	}
-}
 
 // A host reached through a relay: a guest joins it there, with its code,
 // and plays its songs through it; the relay's own address vouches for
 // nobody, as a relay on the tailnet would for whoever came through it.
 func TestRelayJoin(t *testing.T) {
-	relay := &fakeRelay{key: "the-relay-key-here"}
+	relay := &jamtest.Relay{Key: "the-relay-key-here"}
 	rs := httptest.NewServer(relay)
 	defer rs.Close()
 	var asked sync.Mutex
@@ -128,26 +61,35 @@ func TestRelayJoin(t *testing.T) {
 	cancel()
 	ctx, cancel = context.WithCancel(context.Background())
 	defer cancel()
-	go h.ServeRelay(ctx, rs.URL, relay.key, func(addr string, err error) { addrs <- addr })
+	go h.ServeRelay(ctx, rs.URL, relay.Key, func(addr string, err error) { addrs <- addr })
 	via := <-addrs
 	if !strings.HasPrefix(via, rs.URL+"/v2/r/") || !IsRelayAddr(via) || !strings.Contains(via, "#") {
 		t.Fatalf("the Jam is at %q", via)
 	}
-	// Without the code, though the relay's address is one Identify knows.
-	if _, err := Join(context.Background(), via, Hello{Name: "Bo"}, Handlers{}); err == nil {
-		t.Fatal("in through the relay without the code")
+	// The invite has the secret, which the relay is never told.
+	secret := relaySecret(via)
+	if len(secret) != 32 || strings.Contains(relay.Asked(), secret) {
+		t.Fatalf("the secret %q; the relay was asked %s", secret, relay.Asked())
 	}
-	asked.Lock()
-	if len(requests) != 1 || requests[0].Peer != nil {
-		t.Errorf("asked: %+v", requests)
-	}
-	asked.Unlock()
-	// With it.
+	// Without it the host is asked, whatever else is known: though the
+	// relay's address is one Identify knows, and with the code, which the
+	// relay has too.
 	found, err := LookupRelay(context.Background(), rs.URL, "k7q x4r")
-	if err != nil || found != via {
+	if err != nil || found != strings.TrimSuffix(via, "."+secret) {
 		t.Fatalf("looked up: %q %v", found, err)
 	}
-	g, err := Join(context.Background(), found, Hello{Name: "Bo", Code: h.Code()}, Handlers{})
+	for i, hello := range []Hello{{Name: "Bo"}, {Name: "Bo", Code: h.Code()}, {Name: "Bo", Code: h.Code(), Secret: strings.Repeat("0", 32)}} {
+		if _, err := Join(context.Background(), found, hello, Handlers{}); err == nil {
+			t.Fatalf("in through the relay without the secret: %+v", hello)
+		}
+		asked.Lock()
+		if len(requests) != i+1 || requests[i].Peer != nil {
+			t.Errorf("asked: %+v", requests)
+		}
+		asked.Unlock()
+	}
+	// With it.
+	g, err := Join(context.Background(), via, Hello{Name: "Bo", Code: h.Code()}, Handlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,13 +104,13 @@ func TestRelayJoin(t *testing.T) {
 	if string(b) != "the song srvA/s1" {
 		t.Errorf("the song through the relay: %q", b)
 	}
-	// An address without the fingerprint has it from the relay.
+	// An address without the fingerprint has it from the relay, and the
+	// host, who is asked, says no.
 	bare, _, _ := strings.Cut(via, "#")
-	g2, err := Join(context.Background(), bare, Hello{Name: "Cy", Code: h.Code()}, Handlers{})
-	if err != nil {
+	var denied *ErrDenied
+	if _, err := Join(context.Background(), bare, Hello{Name: "Cy", Code: h.Code()}, Handlers{}); !errors.As(err, &denied) {
 		t.Fatalf("without the fingerprint: %v", err)
 	}
-	g2.Leave()
 	// With another's fingerprint, the host is not who answers: nothing is
 	// said to it, not even the code.
 	other := bare + "#" + strings.Repeat("A", 43)
@@ -176,9 +118,12 @@ func TestRelayJoin(t *testing.T) {
 		t.Errorf("another's fingerprint: %v", err)
 	}
 	// A relay that answers as the host, which it is not.
-	relay.mu.Lock()
-	relay.evil = true
-	relay.mu.Unlock()
+	relay.SetEvil(func(conn net.Conn) {
+		cert, _ := newCert()
+		tc := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{*cert}})
+		tc.Handshake()
+		tc.Close()
+	})
 	if _, err := Join(context.Background(), via, Hello{Name: "Ed", Code: h.Code()}, Handlers{}); err == nil || !strings.Contains(err.Error(), ErrNotHost.Error()) {
 		t.Errorf("a relay as the host: %v", err)
 	}
@@ -197,12 +142,15 @@ func asErr(err error, target **RelayError) bool {
 func TestParseTarget(t *testing.T) {
 	via := "https://relay.example.com/v2/r/0123456789abcdef0123456789abcdef#" + strings.Repeat("A", 43)
 	inv := InviteVia("192.168.1.20:47475", "K7QX4R", via)
+	secret := via + "." + strings.Repeat("0", 32)
 	cases := []struct {
 		in   string
 		want Target
 		ok   bool
 	}{
 		{inv, Target{Addr: "192.168.1.20:47475", Via: via, Code: "K7QX4R"}, true},
+		{InviteVia("192.168.1.20:47475", "K7QX4R", secret), Target{Addr: "192.168.1.20:47475", Via: secret, Code: "K7QX4R"}, true},
+		{InviteVia("192.168.1.20:47475", "K7QX4R", via+".short"), Target{Addr: "192.168.1.20:47475", Code: "K7QX4R"}, true},
 		{Invite("192.168.1.20:47475", "K7QX4R"), Target{Addr: "192.168.1.20:47475", Code: "K7QX4R"}, true},
 		{via + " k7q x4r", Target{Via: via, Code: "K7QX4R"}, true},
 		{"K7Q X4R", Target{Code: "K7QX4R"}, true},

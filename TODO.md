@@ -173,14 +173,97 @@ real Tailscale (1.104.5): what was seen there is ticked.
 - [ ] Windows: the named pipe, and the firewall's question as the
       listener opens.
 
+### Spotify in Aurelia and in Jams (asked 2026-12-30)
+
+"Support Spotify playback in Jams; a necessary feature, even if only for
+Premium." Spotify stopped giving most accounts the songs the way 0.12.0
+played them (go-librespot: "failed retrieving aes key with code 1", seen
+with a real account on 2026-12-30), so Spotify's own player for other
+programs, Soloist, makes the sound, and Aurelia's engine keeps the time in
+silence (`internal/soloist`, `internal/app/soloist.go`). Tested against a
+stand-in, and on Linux against Soloist 2.1.1 and a real Premium account on
+2026-12-30 (`soloist_live_test.go`), by the app's own code but not from its
+window: ticked below as seen there.
+
+- [x] Soloist taken in from Spotify's download, given the key, and signed
+      in by choosing Aurelia in Spotify's app.
+- [x] Spotify's songs play, pause, move and follow each other: a song
+      begins in about half a second, 13 times out of 13.
+- [x] In a Jam, a host's Spotify songs on a guest's own account, in step
+      through a move and a skip: the real Soloist as the host's, then as
+      the guest's, with a stand-in for the other; within 140 ms in 9 runs.
+- [ ] The same from the window, with the sound heard; the settings' steps
+      clicked through.
+- [ ] A Jam of two real Premium accounts.
+- [ ] macOS and Windows: Soloist started, ended, and its window hidden.
+- [ ] No gap between two songs of Spotify's: Soloist's queue takes songs
+      but lets none be taken out, so each is started as the last ends.
+
+### The review of 2026-12-30
+
+Three readings of the code: the app; the sound and the services; Jams.
+Fixed, each with a test that fails on the old code, not yet seen in the
+app:
+
+- [ ] A guest could end the host's app, asking for a place outside the
+      queue; a stranger could have it take memory without end.
+- [ ] Through the relay, guests got no songs nor pictures from the host.
+- [ ] The relay knew the code, and so could let itself in: an invite now
+      carries a secret the relay is not told, and through the relay the
+      code alone asks the host.
+- [ ] A move in the last second and a half of a song moved the next one.
+- [ ] Moving Spotify's songs to another device left them playing here too
+      (no test of its own).
+
+Fixed for 0.13.0 (asked 2026-12-30), each with a test that fails without
+it, and seen that day in the app on Linux, under Xvfb with a stand-in
+Jellyfin server and a PulseAudio of the test's own, but for what is said:
+
+- [x] A damaged `downloads.json` deleted every download, and a damaged
+      `settings.json` was replaced by the defaults: both have a copy that is
+      read then, the damaged one is set aside, and songs no list names
+      stay and are listed again from the library. Seen: the app opened
+      still signed in with its settings cut short. The downloads: the test
+      alone.
+- [x] A damaged Ogg file, or a move past the real end of an MP3, ended the
+      app (the tests alone: 176 damaged files).
+- [x] With the window closed to the tray, the app stopped hearing its
+      engine: the music ended after the next song, and the tray's Show
+      Aurelia did nothing. Seen: four songs in a row with the window
+      closed, and the window back. Not on Windows.
+- [x] After the sound server restarted there was no sound until the app
+      did. Seen: PulseAudio killed in the middle of a song, which went on
+      once it was back.
+- [x] A connection cut in the middle of a song passed for its end: the
+      rest is asked for from where it was cut, for half a minute, and then
+      the song fails and says so. Seen: a song cut in half played whole.
+
+Found, and not fixed yet; what loses something or ends the app first:
+
+- [ ] Signing out of an account whose songs are "Next in queue" can end
+      the app; the saved queue is lost if it was never restored.
+- [ ] A wrong answer with status 200 is kept as the song for good.
+- [ ] A FLAC with something after its last frame ends the album after three
+      songs.
+- [ ] A page that fails to load is asked for again in every frame.
+- [ ] The next song on a slow server silences the one playing.
+- [ ] A Jam: the code goes in clear on the local network, and can be
+      guessed without limit; a guest removed can come back; a laptop asleep
+      for 90 seconds is dropped; the queue has no limit.
+- [ ] The public relay can be run out of memory by strangers.
+- [ ] A Jam's guest on Linux freezes when the desktop sets the loop mode.
+- [ ] MP3s have a gap between them, which the README says they do not.
+- [ ] One listen ListenBrainz refuses keeps back all after it.
+- [ ] Signing in fails when the server's address redirects.
+
 ### Found on the way
 
-- [ ] Playing Spotify in Aurelia ends the app as it connects, in 0.12.0
+- [x] Playing Spotify in Aurelia ended the app as it connected, in 0.12.0
       (found 2026-12-30): go-librespot's `NewHttpClient` takes
       `http.DefaultTransport` for an `*http.Transport`, which Aurelia
       replaces with its own (`internal/network`), and the panic is on a
-      goroutine nothing recovers. Seen in a test calling
-      `spotplay.Connect` from the app's package; not yet fixed.
+      goroutine nothing recovers. Fixed with a client of Aurelia's own
+      transport; seen signing in with a real account that day, by a test.
 - [ ] Search's shortcuts ("/" and Cmd+K) focus the field's box, not its
       text, so typing goes nowhere: `ui.SearchField`'s `Focus` in mygo.
 - [ ] A FLAC of more than two channels plays only its front left and

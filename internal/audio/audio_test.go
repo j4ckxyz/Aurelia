@@ -144,7 +144,7 @@ func TestFLACPlaysWhileDownloading(t *testing.T) {
 	}
 	// The sound starts as soon as the download reaches it, past the
 	// file's pictures and padding.
-	dataStart := d.(*flacDecoder).dataStart
+	dataStart := d.(guarded).decoder.(*flacDecoder).dataStart
 	have, size, _ := f.Progress()
 	if have > dataStart+512<<10 {
 		t.Errorf("the first samples waited for %d bytes; the sound starts at %d", have, dataStart)

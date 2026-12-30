@@ -24,6 +24,7 @@ type oggPage struct {
 	lacing  []byte
 	body    []byte
 	size    int64 // of the whole page, header and all
+	sum     bool  // whether its checksum is right
 }
 
 func readOggPage(r io.Reader, pg *oggPage) error {
@@ -51,6 +52,8 @@ func readOggPage(r io.Reader, pg *oggPage) error {
 		return noEOF(err)
 	}
 	pg.size = int64(27 + n + size)
+	crc := oggSum(oggSum(oggSum(0, zeroed(h)), pg.lacing), pg.body)
+	pg.sum = crc == binary.LittleEndian.Uint32(h[22:])
 	return nil
 }
 
@@ -85,12 +88,19 @@ var oggCRCTable = func() (t [256]uint32) {
 
 // oggCRC is the checksum of a whole page, which its header carries.
 func oggCRC(page []byte) uint32 {
-	var crc uint32
-	for i, b := range page {
-		if i >= 22 && i < 26 {
-			b = 0 // the checksum itself
-		}
-		crc = crc<<8 ^ oggCRCTable[byte(crc>>24)^b]
+	return oggSum(oggSum(0, zeroed([27]byte(page))), page[27:])
+}
+
+// zeroed is a page's header as its checksum is taken: without the
+// checksum.
+func zeroed(h [27]byte) []byte {
+	clear(h[22:26])
+	return h[:]
+}
+
+func oggSum(crc uint32, b []byte) uint32 {
+	for _, c := range b {
+		crc = crc<<8 ^ oggCRCTable[byte(crc>>24)^c]
 	}
 	return crc
 }
@@ -154,6 +164,11 @@ func newVorbis(f *File, seconds float64) (*vorbisDecoder, error) {
 		off += d.pg.size
 		if d.pg.serial != d.serial {
 			continue
+		}
+		if !d.pg.sum {
+			// The tables all the sound is decoded with: a wrong one may
+			// ask for any amount of memory.
+			return nil, errors.New("audio: Ogg Vorbis: the file is damaged")
 		}
 		body := d.pg.body
 		for _, l := range d.pg.lacing {
@@ -230,7 +245,7 @@ func (d *vorbisDecoder) page() error {
 			d.drop = false
 			continue
 		}
-		out, err := d.dec.DecodeInto(pkt, d.block)
+		out, err := d.packet(pkt)
 		if err != nil {
 			continue // a packet that does not decode is a moment lost
 		}
@@ -252,6 +267,18 @@ func (d *vorbisDecoder) page() error {
 		d.eos = true
 	}
 	return nil
+}
+
+// packet decodes a packet. One that is damaged can end up anywhere in the
+// decoder's tables: it is lost, and the next begins anew.
+func (d *vorbisDecoder) packet(pkt []byte) (out []float32, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			d.dec.Clear()
+			out, err = nil, errors.New("audio: Ogg Vorbis: a damaged packet")
+		}
+	}()
+	return d.dec.DecodeInto(pkt, d.block)
 }
 
 // emit moves n frames of pend, which begin at next, out to be read, as

@@ -45,7 +45,8 @@ jobs:
         run: dbus-run-session -- go test ./...
       - name: Output devices, on a PulseAudio server
         # Sound is played on one of two sinks that make no noise, moved to
-        # the other as it plays, and PulseAudio is asked where it is.
+        # the other as it plays, and PulseAudio is asked where it is. Then
+        # a server of the test's own is ended and started as it plays.
         if: runner.os == 'Linux'
         env:
           AURELIA_REQUIRE_PULSE: "1"
@@ -57,7 +58,7 @@ jobs:
           pactl load-module module-null-sink sink_name=aurelia_a sink_properties=device.description=Aurelia_A
           pactl load-module module-null-sink sink_name=aurelia_b sink_properties=device.description=Aurelia_B
           pactl list sinks short
-          go test ./internal/oto -run PulseDevices -v
+          go test ./internal/oto -run Pulse -v
       - name: The proxy's sandbox
         # It holds only in a build without cgo, as the proxy is built.
         if: runner.os == 'Linux'

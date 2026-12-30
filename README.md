@@ -264,6 +264,11 @@ Beta; the player's bar then has a Jam button.
   the sign-in page), hears all of it. Only what is in the Jam's queue can
   be fetched, and only by the people in it; nobody's server password or
   sign-in is ever shared.
+- **Spotify's songs too.** With [Play Spotify in Aurelia](#play-spotify-in-aurelia)
+  set up, a host plays Spotify's songs in a Jam, and everyone who has set
+  it up hears them, each from their own Spotify Premium: no sound of
+  Spotify's goes from one person to another. For anyone else those songs
+  are silent, and the Jam goes on.
 - **Leaving.** Your own queue comes back, paused where it was. When the
   host ends the Jam, the songs that came from guests leave the host's
   queue.
@@ -284,8 +289,8 @@ run by Aurelia's developer, and its invite then works on any network: the
 Jam's dialog says "Reachable through Aurelia's public relay". A guest
 still tries the host's address on its own network first, and the relay
 only when the host is not there; a guest with only the code looks for it
-on the network, then on the relay. Guests need no key: the code, or the
-host's yes, lets them in.
+on the network, then on the relay. Guests need no key: the invite lets
+them in, or the host's yes.
 
 What goes through the relay is encrypted from end to end. Each Jam has a
 key of its own, made when it starts, whose fingerprint the invite
@@ -293,8 +298,9 @@ carries; the guest speaks TLS with the host inside the relay's tunnel,
 and checks the host's key against it, so the relay passes on what it
 cannot read, nor change, and a relay that answered as the host would be
 found out before anything is said to it. The relay sees who connects, and
-how much. A guest who joins with the code alone takes the host's
-fingerprint from the relay, so an invite is the surer way.
+how much. The invite also carries a secret the relay is never told, and
+only that lets a guest in unasked: someone who comes through the relay
+with the code alone, whose word the relay's is, waits for the host's yes.
 
 Settings ▸ Beta ▸ **Public relay** turns it off. **Your own relay** sets
 one of your own instead: [`relay/`](relay/) is a small server program (a
@@ -364,9 +370,9 @@ one library:
 - **Queues that mix them.** A Jellyfin song can be followed by a Spotify
   one: Aurelia hands over to Spotify for its run of songs and takes back
   over after it, with a moment's gap at each change and no crossfade
-  across it. Downloads, the equalizer, crossfade, Jams and scrobbling
-  stay with the Jellyfin songs; a Jam is of the first server, and leaves
-  Spotify's songs out.
+  across it. With [Play Spotify in Aurelia](#play-spotify-in-aurelia)
+  both play here, and in Jams. Downloads, the equalizer, crossfade and
+  scrobbling stay with the Jellyfin songs.
 - **One server down is one server down.** Only its songs dim; the rest
   plays on.
 
@@ -391,21 +397,9 @@ made for and recommends, and Spotify does not let it do everything:
   computer or a phone, or a speaker, plays it, as through Spotify
   Connect: the equalizer, crossfade, normalizing, spatial audio and the
   output device are Spotify's then.
-- **Play Spotify in Aurelia (opt-in).** Settings ▸ Playback ▸ Play
-  Spotify in Aurelia makes Aurelia a Spotify player of its own, with
-  [go-librespot](https://github.com/devgianlu/go-librespot): it signs
-  in once more in the browser, and Spotify's songs then play through
-  Aurelia's engine like any other, with the equalizer, crossfade,
-  normalizing (from Spotify's loudness measure), spatial audio and the
-  output device, and mixed queues play through without handing over.
-  **Spotify's terms do not allow players other than its own, and
-  Spotify could suspend or close an account that uses one.** It is off
-  until you turn it on, and asks first. Songs are fetched as Spotify's
-  apps fetch them, at up to 320 kbit/s Ogg Vorbis, kept in the cache
-  encrypted as they came. They are not reported to Spotify's recently
-  played, and Aurelia does not show as a device in Spotify's apps.
-- Downloads, Jams, scrobbling and Start Radio are not there with
-  Spotify.
+- **Or play it in Aurelia**, among your other songs and in Jams: see
+  [below](#play-spotify-in-aurelia).
+- Downloads, scrobbling and Start Radio are not there with Spotify.
 - **What there is.** Home, with what you played lately and play most;
   your saved albums, followed artists, liked songs and playlists; album,
   artist and playlist pages; search of your library and of Spotify;
@@ -413,6 +407,42 @@ made for and recommends, and Spotify does not let it do everything:
   to and taken from; and the player's buttons, the queue and the choice
   of device. A playlist of someone else's whose songs Spotify will not
   list plays whole.
+
+### Play Spotify in Aurelia
+
+Settings ▸ Playback ▸ **Play Spotify in Aurelia** has Spotify's songs play
+on this computer, in one queue with the rest, and in [Jams](#jams-beta).
+[Soloist](https://developer.spotify.com/documentation/soloist) makes the
+sound: Spotify's own player without a window, made for other programs to
+control. Aurelia runs it when a song of Spotify's plays, and ends it ten
+minutes after the last. It takes Spotify Premium, and is set up once, in
+three steps the settings lead through:
+
+1. **Download Soloist** from Spotify's page, and press Use Download.
+   Spotify does not let others hand it out, so Aurelia does not come with
+   it. There is one for Linux, for Windows, and for Macs with Apple
+   silicon.
+2. **Get your key** from Spotify's page, and paste it. It is yours alone;
+   Soloist keeps it on this computer.
+3. **Choose "Aurelia"** once among the devices in Spotify's app, on this
+   computer or a phone on the same network.
+
+What to know of it:
+
+- Spotify lets each version of Soloist work for 90 days: the settings say
+  when to download the next.
+- Its sound goes straight to the system's output. The volume and
+  normalizing are Aurelia's; the equalizer, crossfade, spatial audio and
+  the choice of output are not for its songs, and there is a short gap
+  between them.
+- Spotify plays in one place at a time: playing on your phone pauses
+  Aurelia, and pausing there pauses here.
+
+Aurelia 0.12.0 played Spotify's songs itself, with
+[go-librespot](https://github.com/devgianlu/go-librespot), as a player
+Spotify's terms do not allow. Spotify is ending that: most accounts are no
+longer given the songs. Those who signed in to it keep it for as long as
+it works for them.
 
 Aurelia is not affiliated with Spotify.
 
@@ -653,7 +683,8 @@ audio tests a file, and `AURELIA_TEST_DEVICE=1` plays it on the sound card.
 | `internal/jellyfin` | the server's API |
 | `internal/library` | the library in memory and on disk, and its search |
 | `internal/spotify` | Spotify's Web API and its sign-in |
-| `internal/spotplay` | playing Spotify in Aurelia, when asked to: the sign-in as a player, and a song's file and key, with go-librespot |
+| `internal/soloist` | playing Spotify in Aurelia: Soloist, Spotify's own player, set up, run and told what to play |
+| `internal/spotplay` | playing Spotify in Aurelia as 0.12.0 did, for those signed in to it: a song's file and key, with go-librespot |
 | `internal/audio` | the download cache, the FLAC, Ogg Vorbis and MP3 decoders, the resampler and the engine that plays without gaps |
 | `internal/oto` | the sound card of each system |
 | `internal/theme` | the theme format, the built-in themes, and the importers |
@@ -696,7 +727,8 @@ Built with [MyGo](https://github.com/egoist/mygo). Icons by
 [mewkiz/flac](https://github.com/mewkiz/flac), MP3 by
 [go-mp3](https://github.com/hajimehoshi/go-mp3) and Ogg Vorbis by
 [jfreymuth/oggvorbis](https://github.com/jfreymuth/oggvorbis). Spotify
-in Aurelia by [go-librespot](https://github.com/devgianlu/go-librespot).
+in Aurelia by Spotify Soloist, which each user downloads from Spotify, and by
+[go-librespot](https://github.com/devgianlu/go-librespot).
 Their licenses are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

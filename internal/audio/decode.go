@@ -30,7 +30,39 @@ type decoder interface {
 // openDecoder returns the decoder of what f holds, told by its first
 // bytes: FLAC, Ogg Vorbis or MP3. hint is the number of frames per second of the
 // track's duration that the library knows, for files that do not say.
-func openDecoder(f *File, seconds float64) (decoder, error) {
+//
+// The formats' own packages trust what they read, and a damaged file may
+// have them read past the end of a table: that is an error of this file,
+// not the end of the app.
+func openDecoder(f *File, seconds float64) (dec decoder, err error) {
+	defer damaged(&err)
+	if dec, err = findDecoder(f, seconds); err != nil {
+		return nil, err
+	}
+	return guarded{dec}, nil
+}
+
+// guarded is a decoder of a file that may be damaged.
+type guarded struct{ decoder }
+
+func (g guarded) Read(dst []float32) (n int, err error) {
+	defer damaged(&err)
+	return g.decoder.Read(dst)
+}
+
+func (g guarded) SeekFrame(frame int64) (err error) {
+	defer damaged(&err)
+	return g.decoder.SeekFrame(frame)
+}
+
+// damaged makes an error of a panic, when deferred.
+func damaged(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("audio: the file is damaged: %v", r)
+	}
+}
+
+func findDecoder(f *File, seconds float64) (decoder, error) {
 	head := make([]byte, 10)
 	if _, err := io.ReadFull(f, head); err != nil {
 		return nil, fmt.Errorf("audio: reading the file: %w", err)
@@ -292,6 +324,7 @@ type mp3Decoder struct {
 	f        *File
 	dec      *mp3.Decoder
 	seekable bool
+	ended    bool // moved to the end of the file or past it
 	seconds  float64
 	buf      []byte
 }
@@ -324,6 +357,9 @@ func (d *mp3Decoder) Len() int64 {
 }
 
 func (d *mp3Decoder) Read(dst []float32) (int, error) {
+	if d.ended {
+		return 0, io.EOF
+	}
 	want := len(dst) / 2 * 4
 	if cap(d.buf) < want {
 		d.buf = make([]byte, want)
@@ -354,6 +390,15 @@ func (d *mp3Decoder) SeekFrame(target int64) error {
 		}
 		d.dec, d.seekable = dec, true
 	}
-	_, err := d.dec.Seek(max(target, 0)*4, io.SeekStart)
+	// The server's length of a song may be more than the file holds, and
+	// go-mp3 looks up a place it does not have.
+	target = max(target, 0)
+	if d.ended = target*4 >= d.dec.Length(); d.ended {
+		return nil
+	}
+	_, err := d.dec.Seek(target*4, io.SeekStart)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		d.ended, err = true, nil // in a last frame cut short
+	}
 	return err
 }

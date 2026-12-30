@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log"
 	"math"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -33,13 +33,17 @@ type downloads struct {
 	albums    map[string]bool
 	playlists map[string]*downloadedPlaylist
 
-	done    map[string]bool        // whole on disk
-	queued  map[string]bool        // waiting for their turn
-	order   []string               // the order they wait in
-	active  map[string]*audio.File // downloading now
-	failed  map[string]string
-	bytes   int64 // what they take on disk, as last counted
-	counted bool
+	done   map[string]bool        // whole on disk
+	queued map[string]bool        // waiting for their turn
+	order  []string               // the order they wait in
+	active map[string]*audio.File // downloading now
+	failed map[string]string
+	// unlisted are songs on the disk that the list does not name, since it
+	// was damaged or lost: they stay, and are listed again as a library
+	// that has them opens.
+	unlisted map[string]bool
+	bytes    int64 // what they take on disk, as last counted
+	counted  bool
 }
 
 // downloadedPlaylist is a playlist kept for offline, as it was when it
@@ -55,6 +59,7 @@ type savedDownloads struct {
 	Songs     []*library.Song                `json:"songs"`
 	Albums    []string                       `json:"albums,omitempty"`
 	Playlists map[string]*downloadedPlaylist `json:"playlists,omitempty"`
+	Unlisted  []string                       `json:"unlisted,omitempty"`
 }
 
 // Download states.
@@ -71,6 +76,7 @@ func newDownloads(app *App) *downloads {
 		app: app, file: filepath.Join(app.dirs.downloads(), "downloads.json"),
 		songs: map[string]*library.Song{}, albums: map[string]bool{}, playlists: map[string]*downloadedPlaylist{},
 		done: map[string]bool{}, queued: map[string]bool{}, active: map[string]*audio.File{}, failed: map[string]string{},
+		unlisted: map[string]bool{},
 	}
 	var err error
 	if d.store, err = audio.NewCache(app.dirs.downloads(), 0, &http.Client{}); err != nil {
@@ -78,8 +84,9 @@ func newDownloads(app *App) *downloads {
 		return d
 	}
 	var saved savedDownloads
-	if b, err := os.ReadFile(d.file); err == nil {
-		json.Unmarshal(b, &saved)
+	listed := readKept(d.file, &saved)
+	if listed != nil && !errors.Is(listed, fs.ErrNotExist) {
+		log.Print("the list of downloads: ", listed)
 	}
 	for _, s := range saved.Songs {
 		library.PrepareSong(s)
@@ -91,10 +98,16 @@ func newDownloads(app *App) *downloads {
 	if saved.Playlists != nil {
 		d.playlists = saved.Playlists
 	}
+	for _, id := range saved.Unlisted {
+		d.unlisted[id] = true
+	}
 	for _, key := range d.store.Keys() {
-		if d.songs[key] != nil {
+		switch {
+		case d.songs[key] != nil:
 			d.done[key] = true
-		} else {
+		case listed != nil:
+			d.unlisted[key] = true // the list is what is wrong, not the song
+		case !d.unlisted[key]:
 			d.store.Remove(key) // left by a download removed while it played
 		}
 	}
@@ -124,13 +137,36 @@ func (d *downloads) save() {
 		saved.Albums = append(saved.Albums, id)
 	}
 	slices.Sort(saved.Albums)
+	for id := range d.unlisted {
+		saved.Unlisted = append(saved.Unlisted, id)
+	}
+	slices.Sort(saved.Unlisted)
 	b, err := json.Marshal(saved)
 	if err != nil {
 		return
 	}
-	os.MkdirAll(filepath.Dir(d.file), 0o755)
-	if os.WriteFile(d.file+".tmp", b, 0o644) == nil {
-		os.Rename(d.file+".tmp", d.file)
+	if err := writeKept(d.file, b, 0o644); err != nil {
+		log.Print("the list of downloads: ", err)
+	}
+}
+
+// relist puts the songs on the disk that the list lost back on it, as far
+// as the library knows them.
+func (d *downloads) relist() {
+	found := false
+	for id := range d.unlisted {
+		s := d.app.lib.Song(id)
+		if s == nil {
+			continue
+		}
+		delete(d.unlisted, id)
+		d.songs[id], d.done[id] = s, true
+		d.app.pinArt(s.ImageItem, s.ImageTag)
+		found = true
+	}
+	if found {
+		d.save()
+		d.app.favGen++
 	}
 }
 
@@ -203,6 +239,7 @@ func (d *downloads) add(songs ...*library.Song) {
 		}
 		d.songs[s.ID] = s
 		delete(d.failed, s.ID)
+		delete(d.unlisted, s.ID)
 		d.queued[s.ID] = true
 		d.order = append(d.order, s.ID)
 		d.app.pinArt(s.ImageItem, s.ImageTag)
@@ -305,6 +342,10 @@ func (d *downloads) removeAll() {
 	for _, s := range d.songs {
 		songs = append(songs, s)
 	}
+	for id := range d.unlisted {
+		d.store.Remove(id)
+	}
+	clear(d.unlisted)
 	d.remove(songs...)
 	d.app.images.UnpinAll()
 }
