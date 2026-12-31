@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +76,9 @@ func TestStart(t *testing.T) {
 	if gone, _ := q.Closed(); !gone {
 		t.Error("closed, and not gone")
 	}
-	if listening(c.Data) != "" {
+	// Windows has no way to ask it to end: what it wrote of where it
+	// listens stays, and the next start clears it.
+	if runtime.GOOS != "windows" && listening(c.Data) != "" {
 		t.Error("it was not let end by itself")
 	}
 }

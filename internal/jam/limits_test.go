@@ -42,10 +42,12 @@ func heapGrowth(fn func()) uint64 {
 }
 
 // say connects to a host and sends it texts, as anyone on the network can;
-// it returns once the host has hung up, or a while after.
+// it returns once the host has hung up, or a while after. After a hello it
+// waits to be let in, as a guest does: until then the host reads no more
+// than a hello is, and would hang up on a longer ask right behind it.
 func say(t *testing.T, h *Host, texts ...string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws://"+h.ln.Addr().String()+"/ws", nil)
 	if err != nil {
@@ -55,6 +57,14 @@ func say(t *testing.T, h *Host, texts ...string) {
 	defer conn.CloseNow()
 	for _, s := range texts {
 		conn.Write(ctx, websocket.MessageText, []byte(s)) // the host may have hung up
+		for in := !strings.HasPrefix(s, `{"t":"hello"`); !in; {
+			msg, err := readMsg(ctx, conn)
+			if err != nil {
+				t.Errorf("not let in: %v", err)
+				return
+			}
+			in = msg.T == tWelcome
+		}
 	}
 	for {
 		if _, _, err := conn.Read(ctx); err != nil {
@@ -87,7 +97,13 @@ func TestGuestAsks(t *testing.T) {
 	many := `{"t":"ask","ask":{"op":"add","songs":[{"sv":"srv","id":"s1","name":"One","seconds":200}` + strings.Repeat(",{}", 300_000) + `]}}`
 	go say(t, h, hello, many, `{"t":"bye"}`)
 	var a Ask
-	if grew := heapGrowth(func() { a = <-asked }); grew > 48<<20 {
+	if grew := heapGrowth(func() {
+		select {
+		case a = <-asked:
+		case <-time.After(20 * time.Second):
+			t.Error("the ask never came")
+		}
+	}); grew > 48<<20 {
 		t.Errorf("a guest's message took %d MB", grew>>20)
 	}
 	if len(a.Songs) != maxAskSongs || a.Op != OpAdd || a.Songs[0].Name != "One" || a.Songs[0].Server != "srv" || a.Songs[0].Seconds != 200 {

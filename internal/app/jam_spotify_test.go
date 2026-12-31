@@ -80,7 +80,9 @@ func TestJamSpotify(t *testing.T) {
 	if cur.ID != spot[0].ID || guest.foreign(cur) || !guest.spotifySong(cur) || guest.songKey(cur) != "spotify/"+spot[0].ID || !gp.playing() || guest.jam.silent != "" || gp.track == nil {
 		t.Fatalf("the guest plays %+v, key %s, foreign %v, silent %q", cur, guest.songKey(cur), guest.foreign(cur), guest.jam.silent)
 	}
-	gp.track.Open()
+	if f, err := gp.track.Open(); err == nil {
+		defer f.Close()
+	}
 	if id := <-asked; id != spot[0].ID {
 		t.Errorf("asked Spotify for %s", id)
 	}

@@ -24,7 +24,7 @@ func init() { spotifyQuiet = 50 * time.Millisecond }
 // newTestApp is an app signed in to nothing, without a sound card.
 func newTestApp(t *testing.T) *App {
 	t.Helper()
-	dir := t.TempDir()
+	dir := appDir(t)
 	a := newApp(dirs{data: dir, cache: filepath.Join(dir, "cache")}, true)
 	a.settings.Motion = motionReduced
 	a.applyMotion()
